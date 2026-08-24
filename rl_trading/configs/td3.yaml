@@ -1,0 +1,5 @@
+algorithm: td3
+learning_rate: 0.001
+total_timesteps: 100000
+batch_size: 256
+gamma: 0.99

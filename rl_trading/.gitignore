@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+data/raw/
+data/interim/
+data/processed/
+data/features/
+models/checkpoints/
+models/best/
+results/

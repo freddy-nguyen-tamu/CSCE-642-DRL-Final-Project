@@ -1,0 +1,25 @@
+:root {
+    font: 16px Arial, sans serif;
+}
+
+body {
+    margin: 0;
+    padding: 0;
+}
+
+main {
+    margin: auto;
+    padding: 24px;
+}
+
+section {
+    margin: 0 0 24px 0;
+}
+
+table {
+    width: 100%;
+}
+
+button {
+    padding: 10px 14px;
+}

@@ -1,0 +1,27 @@
+train_start: 2016_01_01
+train_end: 2022_12_31
+
+validation_start: 2023_01_01
+validation_end: 2024_12_31
+
+test_start: 2025_01_01
+test_end: 2026_08_31
+
+seeds:
+  1
+  7
+  21
+  42
+  100
+
+agents:
+  ppo
+  sac
+  td3
+
+baselines:
+  buy_and_hold
+  equal_weight
+  momentum
+  mean_variance
+  risk_parity

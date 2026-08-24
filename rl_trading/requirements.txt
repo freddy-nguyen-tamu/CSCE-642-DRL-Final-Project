@@ -1,0 +1,10 @@
+numpy
+pandas
+scipy
+matplotlib
+PyYAML
+requests
+gymnasium
+torch
+stable_baselines3
+pytest

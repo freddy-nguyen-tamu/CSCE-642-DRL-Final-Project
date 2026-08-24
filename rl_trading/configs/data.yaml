@@ -1,0 +1,25 @@
+symbols:
+  SPY
+  QQQ
+  IWM
+  XLK
+  XLF
+  XLE
+  XLV
+  TLT
+  GLD
+  EEM
+
+start_date: 2016_01_01
+end_date: 2026_08_31
+
+frequency: daily
+
+market_source: placeholder
+macro_source: fred
+fundamental_source: sec
+
+raw_dir: data/raw
+interim_dir: data/interim
+processed_dir: data/processed
+feature_dir: data/features

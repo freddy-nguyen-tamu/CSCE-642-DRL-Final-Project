@@ -1,0 +1,5 @@
+algorithm: sac
+learning_rate: 0.0003
+total_timesteps: 100000
+batch_size: 256
+gamma: 0.99
