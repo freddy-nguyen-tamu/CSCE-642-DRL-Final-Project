@@ -1,17 +1,17 @@
 symbols:
-  SPY
-  QQQ
-  IWM
-  XLK
-  XLF
-  XLE
-  XLV
-  TLT
-  GLD
-  EEM
+  - SPY
+  - QQQ
+  - IWM
+  - XLK
+  - XLF
+  - XLE
+  - XLV
+  - TLT
+  - GLD
+  - EEM
 
-start_date: 2016_01_01
-end_date: 2026_08_31
+start_date: "2016-01-01"
+end_date: "2026-08-31"
 
 frequency: daily
 
