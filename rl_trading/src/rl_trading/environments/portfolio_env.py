@@ -210,10 +210,83 @@ class PortfolioEnv(gym.Env):
             + 2
         )
 
+        float_limit = np.finfo(
+            np.float32
+        ).max
+
+        feature_count = self._features.shape[1]
+
+        feature_low = np.full(
+            feature_count,
+            -float_limit,
+            dtype=np.float32,
+        )
+
+        feature_high = np.full(
+            feature_count,
+            float_limit,
+            dtype=np.float32,
+        )
+
+        weight_low = np.zeros(
+            self.asset_count,
+            dtype=np.float32,
+        )
+
+        weight_high = np.ones(
+            self.asset_count,
+            dtype=np.float32,
+        )
+
+        portfolio_state_low = np.array(
+            [
+                0.0,
+                0.0,
+            ],
+            dtype=np.float32,
+        )
+
+        portfolio_state_high = np.array(
+            [
+                1.0,
+                1.0,
+            ],
+            dtype=np.float32,
+        )
+
+        observation_low = np.concatenate(
+            [
+                feature_low,
+                weight_low,
+                portfolio_state_low,
+            ]
+        )
+
+        observation_high = np.concatenate(
+            [
+                feature_high,
+                weight_high,
+                portfolio_state_high,
+            ]
+        )
+
+        if observation_low.shape != (
+            observation_size,
+        ):
+            raise RuntimeError(
+                "Observation lower bounds have invalid shape"
+            )
+
+        if observation_high.shape != (
+            observation_size,
+        ):
+            raise RuntimeError(
+                "Observation upper bounds have invalid shape"
+            )
+
         self.observation_space = spaces.Box(
-            low=-np.inf,
-            high=np.inf,
-            shape=(observation_size,),
+            low=observation_low,
+            high=observation_high,
             dtype=np.float32,
         )
 

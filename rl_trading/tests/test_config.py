@@ -27,7 +27,10 @@ def test_data_config_has_real_symbol_list() -> None:
         "QQQ",
     ]
 
-    assert len(config["symbols"]) == 10
+    assert len(config["symbols"]) == 10, (
+        "Expected the configured ten ETF universe "
+        f"but received {config['symbols']}"
+    )
 
 
 @pytest.mark.contract

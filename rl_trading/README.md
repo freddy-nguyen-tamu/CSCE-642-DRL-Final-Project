@@ -12,26 +12,39 @@ Goals
 
 ## Testing
 
-Install dependencies:
-
-```bash
-python -m pip install -r requirements.txt
-```
-
-Run the complete baseline verification suite:
+Run the complete suite:
 
 ```bash
 python run_all_tests.py
 ```
 
-Run pytest directly:
+The runner performs Python compilation first and then executes the complete pytest suite.
 
-```bash
-python -m pytest tests -q
+The console output includes:
+
+Individual test names and outcomes.
+
+Failure details.
+
+Warnings.
+
+Slow test durations.
+
+Results grouped by test file.
+
+Results grouped by test category.
+
+Session runtime.
+
+Python and platform information.
+
+The runner also writes:
+
+```text
+results/test_reports/latest_test_run.txt
+results/test_reports/latest_junit.xml
 ```
 
-The default suite is deterministic and offline.
+A successful run returns exit code zero.
 
-It verifies configuration, market data contracts, data cleaning, chronological splitting, point in time alignment, baseline features, portfolio accounting, execution costs, slippage, reward logic, Gymnasium environment behavior, lookahead prevention, reproducibility, shared dashboard styling, imports, and the core data to environment integration flow.
-
-PPO, SAC, TD3, live market APIs, advanced baselines, and advanced evaluation must receive their own tests when those modules are implemented.
+Any compilation failure, collection failure, fixture failure, test failure, or pytest error returns a nonzero exit code.

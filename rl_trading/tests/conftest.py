@@ -1,8 +1,239 @@
 from __future__ import annotations
 
+from collections import Counter, defaultdict
+import platform
+import sys
+import time
+
 import numpy as np
 import pandas as pd
 import pytest
+
+
+TEST_SESSION = {
+    "started_at": None,
+    "results": [],
+}
+
+TEST_MARKERS = {}
+
+
+def pytest_sessionstart(
+    session,
+) -> None:
+    """Record session start and print environment details."""
+    TEST_SESSION["started_at"] = time.perf_counter()
+
+    terminal = session.config.pluginmanager.get_plugin(
+        "terminalreporter"
+    )
+
+    if terminal is None:
+        return
+
+    terminal.write_sep(
+        "=",
+        "CSCEDRL TEST SESSION",
+    )
+
+    terminal.write_line(
+        f"Python: {sys.version.split()[0]}"
+    )
+
+    terminal.write_line(
+        f"Platform: {platform.platform()}"
+    )
+
+    terminal.write_line(
+        f"Working directory: {session.config.rootpath}"
+    )
+
+
+def pytest_runtest_logreport(
+    report,
+) -> None:
+    """Collect detailed call phase results."""
+    if report.when != "call":
+        return
+
+    TEST_SESSION["results"].append(
+        {
+            "nodeid": report.nodeid,
+            "outcome": report.outcome,
+            "duration": report.duration,
+        }
+    )
+
+
+def pytest_collection_modifyitems(
+    session,
+    config,
+    items,
+) -> None:
+    """Record marker categories for collected tests."""
+    TEST_MARKERS.clear()
+
+    for item in items:
+        markers = sorted(
+            {
+                marker.name
+                for marker in item.iter_markers()
+            }
+        )
+
+        TEST_MARKERS[
+            item.nodeid
+        ] = markers
+
+
+def pytest_terminal_summary(
+    terminalreporter,
+    exitstatus,
+    config,
+) -> None:
+    """Print detailed CSCEDRL test statistics."""
+    results = TEST_SESSION["results"]
+
+    terminalreporter.write_sep(
+        "=",
+        "CSCEDRL DETAILED RESULTS",
+    )
+
+    if not results:
+        terminalreporter.write_line(
+            "No completed test call results were recorded."
+        )
+        return
+
+    outcome_counts = Counter(
+        result["outcome"]
+        for result in results
+    )
+
+    terminalreporter.write_line(
+        f"Passed: {outcome_counts.get('passed', 0)}"
+    )
+
+    terminalreporter.write_line(
+        f"Failed: {outcome_counts.get('failed', 0)}"
+    )
+
+    terminalreporter.write_line(
+        f"Skipped: {outcome_counts.get('skipped', 0)}"
+    )
+
+    terminalreporter.write_line(
+        f"Total call results: {len(results)}"
+    )
+
+    terminalreporter.write_line(
+        f"Pytest exit status: {exitstatus}"
+    )
+
+    started_at = TEST_SESSION.get(
+        "started_at"
+    )
+
+    if started_at is not None:
+        elapsed = (
+            time.perf_counter()
+            - started_at
+        )
+
+        terminalreporter.write_line(
+            f"Session elapsed: {elapsed:.3f} seconds"
+        )
+
+    terminalreporter.write_sep(
+        "-",
+        "RESULTS BY TEST FILE",
+    )
+
+    by_file = defaultdict(
+        Counter
+    )
+
+    for result in results:
+        file_name = (
+            result["nodeid"].split("::", 1)[0]
+        )
+
+        by_file[file_name][
+            result["outcome"]
+        ] += 1
+
+    for file_name in sorted(by_file):
+        counts = by_file[file_name]
+
+        terminalreporter.write_line(
+            (
+                f"{file_name}: "
+                f"passed={counts.get('passed', 0)} "
+                f"failed={counts.get('failed', 0)} "
+                f"skipped={counts.get('skipped', 0)}"
+            )
+        )
+
+    terminalreporter.write_sep(
+        "-",
+        "RESULTS BY TEST CATEGORY",
+    )
+
+    category_counts = defaultdict(
+        Counter
+    )
+
+    for result in results:
+        markers = TEST_MARKERS.get(
+            result["nodeid"],
+            [],
+        )
+
+        if not markers:
+            markers = [
+                "unmarked",
+            ]
+
+        for marker in markers:
+            category_counts[marker][
+                result["outcome"]
+            ] += 1
+
+    for marker in sorted(
+        category_counts
+    ):
+        counts = category_counts[
+            marker
+        ]
+
+        terminalreporter.write_line(
+            (
+                f"{marker}: "
+                f"passed={counts.get('passed', 0)} "
+                f"failed={counts.get('failed', 0)} "
+                f"skipped={counts.get('skipped', 0)}"
+            )
+        )
+
+    terminalreporter.write_sep(
+        "-",
+        "SLOWEST RECORDED TESTS",
+    )
+
+    slowest = sorted(
+        results,
+        key=lambda item: item["duration"],
+        reverse=True,
+    )[:10]
+
+    for result in slowest:
+        terminalreporter.write_line(
+            (
+                f"{result['duration']:.4f}s "
+                f"{result['outcome'].upper():7} "
+                f"{result['nodeid']}"
+            )
+        )
 
 
 @pytest.fixture
