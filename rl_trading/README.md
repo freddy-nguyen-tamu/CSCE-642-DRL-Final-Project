@@ -48,3 +48,17 @@ results/test_reports/latest_junit.xml
 A successful run returns exit code zero.
 
 Any compilation failure, collection failure, fixture failure, test failure, or pytest error returns a nonzero exit code.
+
+## Evaluation and RL smoke verification
+
+The complete test suite also verifies the conventional portfolio baselines, portfolio evaluation metrics, common strategy comparison, deterministic agent backtesting, agent construction, training orchestration, and tiny real Stable Baselines3 training runs for PPO, SAC, and TD3.
+
+Run everything with:
+
+```bash
+python run_all_tests.py
+```
+
+The PPO, SAC, and TD3 tests use tiny deterministic test only configurations so they verify model construction, training, prediction, model saving, and evaluation without performing a full financial experiment.
+
+Passing the RL smoke tests does not mean a strategy is profitable or statistically validated. Full model evaluation must still use chronological held out data, multiple seeds, realistic transaction costs, and comparison against conventional baselines.

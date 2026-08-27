@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import compileall
+import os
 import platform
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 
@@ -25,6 +27,17 @@ JUNIT_REPORT = (
     REPORT_DIR
     / "latest_junit.xml"
 )
+
+REQUIRED_TEST_GROUPS = {
+    "tests.test_metrics",
+    "tests.test_baselines",
+    "tests.test_baseline_evaluation_integration",
+    "tests.test_benchmark",
+    "tests.test_backtest",
+    "tests.test_agent_factory",
+    "tests.test_trainer",
+    "tests.test_agents_smoke",
+}
 
 
 def print_header(
@@ -61,21 +74,20 @@ def compile_project() -> bool:
             quiet=1,
         )
 
-        if passed:
-            print(
-                "Result: PASS"
-            )
-        else:
-            print(
-                "Result: FAIL"
-            )
+        print(
+            "Result: PASS"
+            if passed
+            else "Result: FAIL"
+        )
+
+        if not passed:
             all_passed = False
 
     return all_passed
 
 
 def run_pytest() -> int:
-    """Run pytest and stream output to console and report."""
+    """Run every test and stream output to console and report."""
     REPORT_DIR.mkdir(
         parents=True,
         exist_ok=True,
@@ -94,6 +106,20 @@ def run_pytest() -> int:
         f"--junitxml={JUNIT_REPORT}",
     ]
 
+    runtime_environment = (
+        os.environ.copy()
+    )
+
+    for variable in [
+        "OMP_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+    ]:
+        runtime_environment.setdefault(
+            variable,
+            "1",
+        )
+
     print_header(
         "PYTEST"
     )
@@ -104,6 +130,10 @@ def run_pytest() -> int:
 
     print(
         " ".join(command)
+    )
+
+    print(
+        "RL smoke tests: included"
     )
 
     print(
@@ -125,6 +155,7 @@ def run_pytest() -> int:
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
+            env=runtime_environment,
         )
 
         assert process.stdout is not None
@@ -139,13 +170,60 @@ def run_pytest() -> int:
                 line
             )
 
-        return_code = process.wait()
+        return process.wait()
 
-    return return_code
+
+def verify_required_test_groups() -> bool:
+    """Verify critical evaluation and RL tests were collected."""
+    if not JUNIT_REPORT.exists():
+        print(
+            "Required test verification failed: "
+            "JUnit report does not exist"
+        )
+        return False
+
+    tree = ET.parse(
+        JUNIT_REPORT
+    )
+
+    classnames = {
+        testcase.attrib.get(
+            "classname",
+            "",
+        )
+        for testcase in tree.iter(
+            "testcase"
+        )
+    }
+
+    missing = sorted(
+        group
+        for group in REQUIRED_TEST_GROUPS
+        if group not in classnames
+    )
+
+    if missing:
+        print(
+            "Required test verification failed."
+        )
+
+        for group in missing:
+            print(
+                f"Missing test group: {group}"
+            )
+
+        return False
+
+    print(
+        "Required evaluation, baseline, and RL "
+        "test groups were executed."
+    )
+
+    return True
 
 
 def main() -> int:
-    """Compile and run all CSCEDRL tests."""
+    """Compile and run the complete CSCEDRL suite."""
     print_header(
         "CSCEDRL COMPLETE TEST SUITE"
     )
@@ -183,6 +261,12 @@ def main() -> int:
 
     pytest_status = run_pytest()
 
+    if (
+        pytest_status == 0
+        and not verify_required_test_groups()
+    ):
+        pytest_status = 1
+
     print_header(
         "FINAL RESULT"
     )
@@ -201,7 +285,7 @@ def main() -> int:
         )
 
         print(
-            f"Pytest returned exit status {pytest_status}."
+            f"Test suite returned exit status {pytest_status}."
         )
 
     print(

@@ -322,3 +322,237 @@ def environment_config() -> dict:
         "drawdown_penalty": 0.001,
         "feature_columns": ["close"],
     }
+
+
+@pytest.fixture
+def baseline_market_data() -> pd.DataFrame:
+    """Create deterministic assets with distinct return and risk patterns."""
+    dates = pd.date_range(
+        "2026-03-01",
+        periods=24,
+        freq="D",
+    )
+
+    spy_returns = np.array(
+        [
+            0.004 + 0.001 * ((index % 3) - 1)
+            for index in range(
+                len(dates)
+            )
+        ],
+        dtype=float,
+    )
+
+    qqq_returns = np.array(
+        [
+            0.008 + 0.003 * ((index % 4) - 1.5)
+            for index in range(
+                len(dates)
+            )
+        ],
+        dtype=float,
+    )
+
+    prices = {
+        "SPY": [100.0],
+        "QQQ": [100.0],
+    }
+
+    for index in range(
+        1,
+        len(dates),
+    ):
+        prices["SPY"].append(
+            prices["SPY"][-1]
+            * (
+                1.0
+                + spy_returns[index]
+            )
+        )
+
+        prices["QQQ"].append(
+            prices["QQQ"][-1]
+            * (
+                1.0
+                + qqq_returns[index]
+            )
+        )
+
+    rows = []
+
+    for index, timestamp in enumerate(
+        dates
+    ):
+        for symbol in [
+            "SPY",
+            "QQQ",
+        ]:
+            close_price = float(
+                prices[symbol][index]
+            )
+
+            open_price = (
+                close_price
+                * 0.999
+            )
+
+            rows.append(
+                {
+                    "timestamp": timestamp,
+                    "symbol": symbol,
+                    "open": open_price,
+                    "high": close_price * 1.002,
+                    "low": open_price * 0.998,
+                    "close": close_price,
+                    "volume": 1000.0 + index,
+                }
+            )
+
+    return pd.DataFrame(rows)
+
+
+@pytest.fixture
+def tiny_rl_market_data() -> pd.DataFrame:
+    """Create short deterministic data for real RL training smoke tests."""
+    dates = pd.date_range(
+        "2026-04-01",
+        periods=24,
+        freq="D",
+    )
+
+    rows = []
+
+    for index, timestamp in enumerate(
+        dates
+    ):
+        for symbol_index, (
+            symbol,
+            base,
+            slope,
+        ) in enumerate(
+            [
+                (
+                    "SPY",
+                    100.0,
+                    0.20,
+                ),
+                (
+                    "QQQ",
+                    120.0,
+                    0.35,
+                ),
+            ]
+        ):
+            wave = (
+                0.10
+                * np.sin(
+                    index / 3.0
+                    + symbol_index
+                )
+            )
+
+            open_price = (
+                base
+                + slope * index
+                + wave
+            )
+
+            close_price = (
+                open_price
+                + 0.15
+                + 0.05
+                * np.cos(
+                    index / 4.0
+                    + symbol_index
+                )
+            )
+
+            signal = float(
+                np.sin(
+                    index / 5.0
+                    + symbol_index
+                )
+            )
+
+            rows.append(
+                {
+                    "timestamp": timestamp,
+                    "symbol": symbol,
+                    "open": open_price,
+                    "high": max(
+                        open_price,
+                        close_price,
+                    )
+                    + 0.2,
+                    "low": min(
+                        open_price,
+                        close_price,
+                    )
+                    - 0.2,
+                    "close": close_price,
+                    "volume": 1000.0 + index,
+                    "signal": signal,
+                }
+            )
+
+    return pd.DataFrame(rows)
+
+
+@pytest.fixture
+def tiny_rl_environment_config() -> dict:
+    """Use bounded deterministic features for fast RL smoke tests."""
+    return {
+        "initial_cash": 10000.0,
+        "transaction_cost_rate": 0.0001,
+        "slippage_rate": 0.0001,
+        "turnover_penalty": 0.0,
+        "drawdown_penalty": 0.0,
+        "feature_columns": [
+            "signal",
+        ],
+    }
+
+
+@pytest.fixture
+def tiny_agent_configs() -> dict[str, dict]:
+    """Use tiny CPU networks and short training horizons."""
+    shared = {
+        "learning_rate": 0.001,
+        "gamma": 0.95,
+        "seed": 123,
+        "device": "cpu",
+        "verbose": 0,
+        "policy_kwargs": {
+            "net_arch": [
+                8,
+                8,
+            ],
+        },
+    }
+
+    return {
+        "ppo": {
+            **shared,
+            "total_timesteps": 16,
+            "n_steps": 8,
+            "batch_size": 8,
+        },
+        "sac": {
+            **shared,
+            "total_timesteps": 16,
+            "buffer_size": 64,
+            "learning_starts": 4,
+            "batch_size": 8,
+            "train_freq": 1,
+            "gradient_steps": 1,
+        },
+        "td3": {
+            **shared,
+            "total_timesteps": 16,
+            "buffer_size": 64,
+            "learning_starts": 4,
+            "batch_size": 8,
+            "train_freq": 1,
+            "gradient_steps": 1,
+        },
+    }
