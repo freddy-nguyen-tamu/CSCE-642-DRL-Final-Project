@@ -9,16 +9,21 @@ symbols:
   - TLT
   - GLD
   - EEM
-
 start_date: "2016-01-01"
 end_date: "2026-08-31"
-
 frequency: daily
-
-market_source: placeholder
+market_source: alpaca
+market_feed: iex
+market_adjustment: all
 macro_source: fred
-fundamental_source: sec
-
+macro_series:
+  - DFF
+  - DGS10
+  - UNRATE
+  - CPIAUCSL
+  - INDPRO
+macro_release_lag_business_days: 1
+fundamental_source: null
 raw_dir: data/raw
 interim_dir: data/interim
 processed_dir: data/processed

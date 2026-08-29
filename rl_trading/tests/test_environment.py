@@ -75,7 +75,12 @@ def test_environment_step_returns_valid_gymnasium_values(
     )
 
     assert np.isclose(
-        info["target_weights"].sum(),
+        info["full_target_weights"].sum(),
+        1.0,
+    )
+    assert np.isclose(
+        info["target_weights"].sum()
+        + info["target_cash_weight"],
         1.0,
     )
 

@@ -166,6 +166,16 @@ class PortfolioEnv(gym.Env):
             )
         )
 
+        self.action_softmax_temperature = float(
+            config.get("action_softmax_temperature", 1.0)
+        )
+        if self.action_softmax_temperature <= 0.0:
+            raise ValueError("action_softmax_temperature must be positive")
+        self.benchmark_symbol = str(config.get("benchmark_symbol", "SPY"))
+        if self.benchmark_symbol not in self.symbols:
+            raise ValueError(f"Unknown benchmark symbol: {self.benchmark_symbol}")
+        self._benchmark_index = self.symbols.index(self.benchmark_symbol)
+
         if self.initial_cash <= 0.0:
             raise ValueError(
                 "initial_cash must be positive"
@@ -293,7 +303,7 @@ class PortfolioEnv(gym.Env):
         self.action_space = spaces.Box(
             low=-1.0,
             high=1.0,
-            shape=(self.asset_count,),
+            shape=(self.asset_count + 1,),
             dtype=np.float32,
         )
 
@@ -424,11 +434,9 @@ class PortfolioEnv(gym.Env):
             dtype=float,
         )
 
-        if action_values.shape != (
-            self.asset_count,
-        ):
+        if action_values.shape != (self.asset_count + 1,):
             raise ValueError(
-                "Action shape does not match asset count"
+                "Action shape does not match asset count plus cash"
             )
 
         if not np.isfinite(action_values).all():
@@ -438,9 +446,12 @@ class PortfolioEnv(gym.Env):
 
         previous_value = self._portfolio_value_at_close()
 
-        target_weights = normalize_long_only_weights(
-            action_values
+        full_target_weights = normalize_long_only_weights(
+            action_values,
+            temperature=self.action_softmax_temperature,
         )
+        target_weights = full_target_weights[:-1]
+        target_cash_weight = float(full_target_weights[-1])
 
         next_index = self._index + 1
 
@@ -454,11 +465,9 @@ class PortfolioEnv(gym.Env):
             raw_execution_prices,
         )
 
-        preliminary_holdings = rebalance_portfolio(
-            raw_pretrade_value,
-            self.holdings,
-            raw_execution_prices,
-            target_weights,
+        preliminary_holdings = (
+            raw_pretrade_value * target_weights
+            / raw_execution_prices
         )
 
         directions = np.sign(
@@ -486,11 +495,9 @@ class PortfolioEnv(gym.Env):
                 0.0,
             )
 
-            target_holdings = rebalance_portfolio(
-                investable_value,
-                self.holdings,
-                execution_prices,
-                target_weights,
+            target_holdings = (
+                investable_value * target_weights
+                / execution_prices
             )
 
             trade_values = (
@@ -536,6 +543,8 @@ class PortfolioEnv(gym.Env):
             - transaction_cost
             - position_value
         )
+        # cash_after naturally includes the intentional cash target plus
+        # any tiny execution residual after transaction costs.
 
         if cash_after < 0.0 and abs(cash_after) < 1e-7:
             cash_after = 0.0
@@ -599,10 +608,17 @@ class PortfolioEnv(gym.Env):
             "portfolio_value": current_value,
             "weights": self.current_weights.copy(),
             "target_weights": target_weights.copy(),
+            "target_cash_weight": target_cash_weight,
+            "full_target_weights": full_target_weights.copy(),
             "turnover": turnover,
             "transaction_cost": transaction_cost,
             "drawdown": self.drawdown,
             "cash": self.cash,
+            "benchmark_return": float(
+                self._close[self._index, self._benchmark_index]
+                / self._close[self._index - 1, self._benchmark_index]
+                - 1.0
+            ),
         }
 
         return (

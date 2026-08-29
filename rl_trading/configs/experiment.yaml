@@ -1,27 +1,22 @@
 train_start: "2016-01-01"
 train_end: "2022-12-31"
-
 validation_start: "2023-01-01"
 validation_end: "2024-12-31"
-
 test_start: "2025-01-01"
 test_end: "2026-08-31"
-
-seeds:
-  - 1
-  - 7
-  - 21
-  - 42
-  - 100
-
-agents:
-  - ppo
-  - sac
-  - td3
-
-baselines:
-  - buy_and_hold
-  - equal_weight
-  - momentum
-  - mean_variance
-  - risk_parity
+seeds: [1, 7, 21, 42, 100]
+agents: [ppo, sac, td3]
+baselines: [buy_and_hold, equal_weight, momentum, mean_variance, risk_parity]
+max_training_timesteps: 1000000
+validation_eval_freq: 10000
+validation_min_timesteps: 300000
+validation_patience_evals: 20
+validation_min_sharpe_improvement: 0.01
+bootstrap_samples: 5000
+bootstrap_block_size: 20
+bootstrap_confidence: 0.95
+bootstrap_seed: 2026
+outperformance_requirements:
+  require_higher_mean_total_return: true
+  require_higher_mean_sharpe: true
+  require_positive_excess_return_ci: true

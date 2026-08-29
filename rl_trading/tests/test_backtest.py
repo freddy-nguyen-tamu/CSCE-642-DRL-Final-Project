@@ -44,7 +44,7 @@ def test_agent_backtest_runs_full_episode(
     )
 
     agent = ZeroAgent(
-        environment.asset_count
+        environment.action_space.shape[0]
     )
 
     result = run_agent_backtest(

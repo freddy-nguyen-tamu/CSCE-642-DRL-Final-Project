@@ -1,5 +1,13 @@
 algorithm: ppo
 learning_rate: 0.0003
-total_timesteps: 100000
+total_timesteps: 1000000
+n_steps: 2048
 batch_size: 64
 gamma: 0.99
+gae_lambda: 0.95
+ent_coef: 0.001
+clip_range: 0.2
+policy_kwargs:
+  net_arch: [256, 256]
+device: auto
+verbose: 0

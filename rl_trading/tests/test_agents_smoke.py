@@ -6,6 +6,7 @@ import pytest
 
 from rl_trading.agents.factory import (
     create_agent,
+    load_agent,
 )
 from rl_trading.environments.portfolio_env import (
     PortfolioEnv,
@@ -100,6 +101,25 @@ def test_real_agent_can_train_predict_save_and_backtest(
     assert (
         saved_path.suffix
         == ".zip"
+    )
+
+    loaded_agent = load_agent(
+        algorithm,
+        tiny_agent_configs[algorithm],
+        saved_path,
+    )
+    loaded_action = loaded_agent.predict(
+        observation
+    )
+    np.testing.assert_allclose(
+        loaded_action,
+        action,
+        rtol=0.0,
+        atol=1e-6,
+        err_msg=(
+            "Saved and reloaded agent must preserve "
+            "deterministic prediction"
+        ),
     )
 
     evaluation_environment = (

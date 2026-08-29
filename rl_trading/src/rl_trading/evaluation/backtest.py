@@ -42,6 +42,7 @@ def run_agent_backtest(
             "transaction_cost": 0.0,
             "drawdown": 0.0,
             "strategy_name": name,
+            "benchmark_return": np.nan,
         }
     ]
 
@@ -95,6 +96,8 @@ def run_agent_backtest(
                 ]
             ),
             "strategy_name": name,
+            "benchmark_return": float(info.get("benchmark_return", np.nan)),
+            "target_cash_weight": float(info.get("target_cash_weight", np.nan)),
         }
 
         weights = info.get(

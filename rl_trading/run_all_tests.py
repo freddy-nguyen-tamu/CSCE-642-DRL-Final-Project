@@ -37,6 +37,18 @@ REQUIRED_TEST_GROUPS = {
     "tests.test_agent_factory",
     "tests.test_trainer",
     "tests.test_agents_smoke",
+    "tests.test_action_temperature",
+    "tests.test_cash_action",
+    "tests.test_production_features",
+    "tests.test_feature_scaling",
+    "tests.test_bootstrap_statistics",
+    "tests.test_walk_forward",
+    "tests.test_market_source",
+    "tests.test_fred_source",
+    "tests.test_research_dataset",
+    "tests.test_dashboard_results",
+    "tests.test_experiment_protocol",
+    "tests.test_outperformance_statistics",
 }
 
 

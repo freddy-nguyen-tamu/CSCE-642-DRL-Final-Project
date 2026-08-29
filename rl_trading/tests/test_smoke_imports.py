@@ -36,6 +36,18 @@ CORE_MODULES = [
     "rl_trading.agents.td3_agent",
     "rl_trading.agents.factory",
     "rl_trading.training.trainer",
+    "rl_trading.data.dataset",
+    "rl_trading.data.sources.market_source",
+    "rl_trading.data.sources.fred_source",
+    "rl_trading.features.technical",
+    "rl_trading.features.correlations",
+    "rl_trading.features.macro",
+    "rl_trading.features.scaling",
+    "rl_trading.training.callbacks",
+    "rl_trading.training.walk_forward",
+    "rl_trading.evaluation.bootstrap",
+    "rl_trading.evaluation.statistics",
+    "rl_trading.experiment.runner",
     "rl_trading.dashboard.app",
 ]
 

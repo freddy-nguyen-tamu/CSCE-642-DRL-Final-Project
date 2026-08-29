@@ -1,5 +1,11 @@
 :root {
-    font: 16px Arial, sans serif;
+    font: 16px Arial, sans-serif;
+    line-height: 1.5;
+    color-scheme: light dark;
+}
+
+* {
+    box-sizing: border-box;
 }
 
 body {
@@ -8,7 +14,8 @@ body {
 }
 
 main {
-    margin: auto;
+    width: min(1200px, 100%);
+    margin: 0 auto;
     padding: 24px;
 }
 
@@ -16,10 +23,112 @@ section {
     margin: 0 0 24px 0;
 }
 
+h1,
+h2,
+p {
+    margin-top: 0;
+}
+
+.hero {
+    padding: 8px 0;
+}
+
+.eyebrow {
+    margin-bottom: 8px;
+    font-size: 0.875rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.panel {
+    padding: 20px;
+    border: 1px solid currentColor;
+    border-radius: 8px;
+}
+
+.section-heading {
+    margin-bottom: 16px;
+}
+
+.table-wrap {
+    overflow-x: auto;
+}
+
 table {
     width: 100%;
+    border-collapse: collapse;
+}
+
+th,
+td {
+    padding: 10px 12px;
+    border-bottom: 1px solid currentColor;
+    text-align: left;
+    vertical-align: top;
+}
+
+th {
+    font-weight: 700;
 }
 
 button {
     padding: 10px 14px;
+    font: inherit;
+}
+
+.status {
+    display: inline-block;
+    padding: 3px 8px;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.status-supported::before {
+    content: "PASS · ";
+}
+
+.status-not-supported::before {
+    content: "FAIL · ";
+}
+
+.chart-grid {
+    display: grid;
+    grid-template-columns: repeat(
+        auto-fit,
+        minmax(320px, 1fr)
+    );
+    gap: 24px;
+}
+
+.chart-grid figure {
+    margin: 0;
+}
+
+.chart-grid figcaption {
+    margin-bottom: 12px;
+    font-weight: 700;
+}
+
+.chart-grid img {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+@media (max-width: 640px) {
+    main {
+        padding: 16px;
+    }
+
+    .panel {
+        padding: 16px;
+    }
+
+    .chart-grid {
+        grid-template-columns: 1fr;
+    }
 }

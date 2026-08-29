@@ -8,3 +8,35 @@ rebalance_frequency: daily
 reward_type: log_return
 turnover_penalty: 0.001
 drawdown_penalty: 0.001
+action_softmax_temperature: 0.25
+benchmark_symbol: SPY
+feature_columns:
+  - return_1d
+  - return_5d
+  - return_20d
+  - price_vs_sma20
+  - price_vs_sma50
+  - price_vs_sma200
+  - volatility_10d
+  - volatility_20d
+  - volatility_60d
+  - rsi_14
+  - macd_ratio
+  - macd_signal_ratio
+  - macd_hist_ratio
+  - atr_14_ratio
+  - volume_z_20
+  - drawdown_60d
+  - corr_spy_20d
+  - corr_spy_60d
+  - DFF
+  - DGS10
+  - UNRATE
+  - CPIAUCSL
+  - INDPRO
+  - DFF_change_20d
+  - DGS10_change_20d
+  - UNRATE_change_20d
+  - CPIAUCSL_change_20d
+  - INDPRO_change_20d
+  - yield_spread
