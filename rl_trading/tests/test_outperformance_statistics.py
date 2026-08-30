@@ -38,7 +38,7 @@ def history(
             {
                 "timestamp": (
                     pd.Timestamp(start)
-                    + pd.Timedelta(days=index)
+                    + pd.to_timedelta(index, unit="D")
                 ),
                 "portfolio_value": value,
             }

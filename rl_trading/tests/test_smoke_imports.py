@@ -49,6 +49,12 @@ CORE_MODULES = [
     "rl_trading.evaluation.statistics",
     "rl_trading.experiment.runner",
     "rl_trading.dashboard.app",
+    "rl_trading.experiment.profiles",
+    "rl_trading.telemetry.events",
+    "rl_trading.telemetry.replay",
+    "rl_trading.validation.sanity",
+    "rl_trading.utils.runtime",
+    "rl_trading.workflow",
 ]
 
 

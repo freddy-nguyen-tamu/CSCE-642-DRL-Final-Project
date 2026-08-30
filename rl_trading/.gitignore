@@ -10,3 +10,9 @@ models/checkpoints/
 models/best/
 results/
 results/test_reports/
+visualizer/frontend/node_modules/
+visualizer/frontend/dist/
+visualizer/backend/target/
+visualizer/backend/.mvn/apache-maven-*/
+visualizer/backend/.mvn/*.tar.gz
+visualizer/runtime/

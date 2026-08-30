@@ -64,7 +64,15 @@ def test_experiment_config_uses_lists() -> None:
         / "experiment.yaml"
     )
 
+    assert config["default_profile"] == "laptop"
+
     assert config["seeds"] == [
+        7,
+        42,
+        100,
+    ]
+
+    assert config["profiles"]["research"]["seeds"] == [
         1,
         7,
         21,

@@ -4,15 +4,19 @@ validation_start: "2023-01-01"
 validation_end: "2024-12-31"
 test_start: "2025-01-01"
 test_end: "2026-08-31"
-seeds: [1, 7, 21, 42, 100]
+
+default_profile: laptop
+seeds: [7, 42, 100]
 agents: [ppo, sac, td3]
 baselines: [buy_and_hold, equal_weight, momentum, mean_variance, risk_parity]
-max_training_timesteps: 1000000
-validation_eval_freq: 10000
-validation_min_timesteps: 300000
-validation_patience_evals: 20
+max_training_timesteps: 120000
+validation_eval_freq: 5000
+validation_min_timesteps: 30000
+validation_patience_evals: 8
 validation_min_sharpe_improvement: 0.01
-bootstrap_samples: 5000
+telemetry_freq: 1000
+cpu_threads: 4
+bootstrap_samples: 2000
 bootstrap_block_size: 20
 bootstrap_confidence: 0.95
 bootstrap_seed: 2026
@@ -20,3 +24,25 @@ outperformance_requirements:
   require_higher_mean_total_return: true
   require_higher_mean_sharpe: true
   require_positive_excess_return_ci: true
+
+profiles:
+  laptop:
+    seeds: [7, 42, 100]
+    max_training_timesteps: 120000
+    validation_eval_freq: 5000
+    validation_min_timesteps: 30000
+    validation_patience_evals: 8
+    validation_min_sharpe_improvement: 0.01
+    telemetry_freq: 1000
+    cpu_threads: 4
+    bootstrap_samples: 2000
+  research:
+    seeds: [1, 7, 21, 42, 100]
+    max_training_timesteps: 1000000
+    validation_eval_freq: 10000
+    validation_min_timesteps: 300000
+    validation_patience_evals: 20
+    validation_min_sharpe_improvement: 0.01
+    telemetry_freq: 5000
+    cpu_threads: 0
+    bootstrap_samples: 5000

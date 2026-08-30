@@ -49,6 +49,10 @@ REQUIRED_TEST_GROUPS = {
     "tests.test_dashboard_results",
     "tests.test_experiment_protocol",
     "tests.test_outperformance_statistics",
+    "tests.test_experiment_profiles",
+    "tests.test_telemetry_replay",
+    "tests.test_visualizer_contract",
+    "tests.test_workflow_entrypoint",
 }
 
 

@@ -1,0 +1,46 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+REPOSITORY_ROOT = PROJECT_ROOT.parent
+
+
+def test_vue_visualizer_reuses_the_single_shared_stylesheet() -> None:
+    frontend = PROJECT_ROOT / "visualizer" / "frontend"
+    vite = (frontend / "vite.config.js").read_text(encoding="utf_8")
+    main = (frontend / "src" / "main.js").read_text(encoding="utf_8")
+    app = (frontend / "src" / "App.vue").read_text(encoding="utf_8")
+
+    assert "src/rl_trading/dashboard/styles.css" in vite
+    assert "@shared-styles" in main
+    assert "<style" not in app.lower()
+
+
+def test_visualizer_stack_contains_requested_integration_layers() -> None:
+    backend = PROJECT_ROOT / "visualizer" / "backend"
+    pom = (backend / "pom.xml").read_text(encoding="utf_8")
+    controller = (
+        backend
+        / "src/main/java/edu/tamu/cscedrl/visualizer/TrainingController.java"
+    ).read_text(encoding="utf_8")
+    workflow = (
+        REPOSITORY_ROOT / ".github" / "workflows" / "rl-ci.yml"
+    ).read_text(encoding="utf_8")
+
+    for dependency in [
+        "spring-boot-starter-web",
+        "spring-boot-starter-data-jpa",
+        "spring-kafka",
+        "mongodb-driver-sync",
+        "azure-storage-blob",
+        "commons-csv",
+    ]:
+        assert dependency in pom
+    assert "/stream" in controller
+    assert "/archive" in controller
+    assert "/jira" in controller
+    assert "python-tests" in workflow
+    assert "vue-tests" in workflow
+    assert "spring-tests" in workflow

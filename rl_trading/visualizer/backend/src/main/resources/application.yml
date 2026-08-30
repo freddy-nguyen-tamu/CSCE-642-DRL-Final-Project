@@ -1,0 +1,30 @@
+server:
+  port: ${VISUALIZER_BACKEND_PORT:8080}
+
+spring:
+  datasource:
+    url: jdbc:h2:file:${VISUALIZER_DB_PATH:./runtime/visualizer}
+    driver-class-name: org.h2.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  kafka:
+    bootstrap-servers: ${VISUALIZER_KAFKA_BOOTSTRAP:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+
+visualizer:
+  results-dir: ${RL_RESULTS_DIR:../../results/experiments}
+  scan-ms: ${VISUALIZER_SCAN_MS:1000}
+  kafka-enabled: ${VISUALIZER_KAFKA_ENABLED:false}
+  kafka-topic: ${VISUALIZER_KAFKA_TOPIC:cscedrl.training.events}
+  mongodb-uri: ${VISUALIZER_MONGODB_URI:}
+  mongodb-database: ${VISUALIZER_MONGODB_DATABASE:cscedrl}
+  azure-connection-string: ${AZURE_STORAGE_CONNECTION_STRING:}
+  azure-container: ${AZURE_STORAGE_CONTAINER:cscedrl-replays}
+  jira-base-url: ${JIRA_BASE_URL:}
+  jira-email: ${JIRA_EMAIL:}
+  jira-api-token: ${JIRA_API_TOKEN:}
+  jira-project-key: ${JIRA_PROJECT_KEY:}

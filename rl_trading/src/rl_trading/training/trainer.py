@@ -4,7 +4,13 @@ import json
 from pathlib import Path
 from typing import Any, Callable
 
-from rl_trading.training.callbacks import ValidationSharpeCallback
+from stable_baselines3.common.callbacks import CallbackList
+
+from rl_trading.telemetry.events import TrainingEventRecorder
+from rl_trading.training.callbacks import (
+    TrainingTelemetryCallback,
+    ValidationSharpeCallback,
+)
 from rl_trading.utils.reproducibility import set_seed
 
 
@@ -22,10 +28,7 @@ def train_agent(
         agent.config["seed"] = int(seed)
 
     environment.reset(seed=seed)
-    agent.train(
-        environment,
-        **kwargs,
-    )
+    agent.train(environment, **kwargs)
     return agent
 
 
@@ -41,6 +44,10 @@ def train_with_validation(
     patience_evals: int,
     min_improvement: float,
     output_dir: Path,
+    recorder: TrainingEventRecorder | None = None,
+    phase: str = "development",
+    algorithm: str = "agent",
+    telemetry_freq: int = 1000,
 ) -> dict[str, object]:
     """Train with deterministic validation and plateau-based stopping."""
     if max_timesteps < 1:
@@ -51,12 +58,9 @@ def train_with_validation(
         )
 
     output_dir = Path(output_dir)
-    output_dir.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
+    output_dir.mkdir(parents=True, exist_ok=True)
 
-    callback = ValidationSharpeCallback(
+    validation_callback = ValidationSharpeCallback(
         agent,
         validation_env_factory,
         eval_freq=eval_freq,
@@ -64,6 +68,28 @@ def train_with_validation(
         patience_evals=patience_evals,
         min_improvement=min_improvement,
         output_dir=output_dir,
+        recorder=recorder,
+        phase=phase,
+        algorithm=algorithm,
+        seed=seed,
+    )
+
+    callbacks: list[Any] = [validation_callback]
+    if recorder is not None:
+        callbacks.insert(
+            0,
+            TrainingTelemetryCallback(
+                recorder,
+                phase=phase,
+                algorithm=algorithm,
+                seed=seed,
+                telemetry_freq=telemetry_freq,
+            ),
+        )
+    callback = (
+        callbacks[0]
+        if len(callbacks) == 1
+        else CallbackList(callbacks)
     )
 
     train_agent(
@@ -74,7 +100,7 @@ def train_with_validation(
         callback=callback,
     )
 
-    if callback.best_timestep is None:
+    if validation_callback.best_timestep is None:
         raise RuntimeError(
             "Training completed without a finite eligible validation Sharpe; "
             f"inspect {output_dir / 'validation_curve.csv'}"
@@ -84,29 +110,26 @@ def train_with_validation(
     metadata = {
         "seed": int(seed),
         "best_validation_timestep": int(
-            callback.best_timestep
+            validation_callback.best_timestep
         ),
         "best_validation_sharpe": float(
-            callback.best_sharpe
+            validation_callback.best_sharpe
         ),
         "stopped_at": model_timesteps,
         "stop_reason": (
             "validation_plateau"
-            if callback.stopped_for_plateau
+            if validation_callback.stopped_for_plateau
             else "max_training_budget"
         ),
         "validation_evaluations": int(
-            len(callback.records)
+            len(validation_callback.records)
         ),
         "minimum_training_timesteps": int(min_timesteps),
         "maximum_training_timesteps": int(max_timesteps),
     }
 
     (output_dir / "training_metadata.json").write_text(
-        json.dumps(
-            metadata,
-            indent=2,
-        ),
+        json.dumps(metadata, indent=2),
         encoding="utf_8",
     )
 

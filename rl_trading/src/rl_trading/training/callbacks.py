@@ -1,14 +1,149 @@
 from __future__ import annotations
 
 import math
+from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
+import numpy as np
 import pandas as pd
 from stable_baselines3.common.callbacks import BaseCallback
 
 from rl_trading.evaluation.backtest import run_agent_backtest
 from rl_trading.evaluation.metrics import calculate_metrics
+from rl_trading.telemetry.events import TrainingEventRecorder
+
+
+def _finite_number(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _extract_logger_metrics(callback: BaseCallback) -> dict[str, float]:
+    logger = getattr(callback, "logger", None)
+    values = getattr(logger, "name_to_value", {}) if logger is not None else {}
+    prefixes = (
+        "train/",
+        "rollout/",
+        "time/fps",
+    )
+    metrics: dict[str, float] = {}
+    for key, value in values.items():
+        if not str(key).startswith(prefixes):
+            continue
+        number = _finite_number(value)
+        if number is not None:
+            metrics[str(key).replace("/", "_")] = number
+    return metrics
+
+
+class TrainingTelemetryCallback(BaseCallback):
+    """Record sparse training telemetry without coupling training to the UI."""
+
+    def __init__(
+        self,
+        recorder: TrainingEventRecorder,
+        *,
+        phase: str,
+        algorithm: str,
+        seed: int,
+        telemetry_freq: int,
+        verbose: int = 0,
+    ) -> None:
+        super().__init__(verbose)
+        if telemetry_freq < 1:
+            raise ValueError("telemetry_freq must be positive")
+        self.recorder = recorder
+        self.phase = str(phase)
+        self.algorithm = str(algorithm)
+        self.seed = int(seed)
+        self.telemetry_freq = int(telemetry_freq)
+        self._reward_window: deque[float] = deque(maxlen=100)
+
+    def _on_training_start(self) -> None:
+        self.recorder.record(
+            "training_started",
+            phase=self.phase,
+            algorithm=self.algorithm,
+            seed=self.seed,
+            timestep=int(self.num_timesteps),
+        )
+
+    def _on_step(self) -> bool:
+        rewards = self.locals.get("rewards")
+        if rewards is not None:
+            reward_array = np.asarray(rewards, dtype=float).reshape(-1)
+            for reward in reward_array:
+                if math.isfinite(float(reward)):
+                    self._reward_window.append(float(reward))
+
+        if self.num_timesteps % self.telemetry_freq != 0:
+            return True
+
+        infos = self.locals.get("infos") or []
+        info = infos[-1] if infos and isinstance(infos[-1], dict) else {}
+        action_values = self.locals.get("actions")
+        if action_values is None:
+            action_values = self.locals.get("action")
+
+        payload: dict[str, Any] = {
+            "mean_reward_100": (
+                float(np.mean(self._reward_window))
+                if self._reward_window
+                else None
+            ),
+            "latest_reward": (
+                float(self._reward_window[-1])
+                if self._reward_window
+                else None
+            ),
+            "portfolio_value": _finite_number(info.get("portfolio_value")),
+            "cash": _finite_number(info.get("cash")),
+            "turnover": _finite_number(info.get("turnover")),
+            "transaction_cost": _finite_number(info.get("transaction_cost")),
+            "drawdown": _finite_number(info.get("drawdown")),
+            "target_cash_weight": _finite_number(info.get("target_cash_weight")),
+            "benchmark_return": _finite_number(info.get("benchmark_return")),
+            "full_target_weights": info.get("full_target_weights"),
+            "market_timestamp": info.get("timestamp"),
+            **_extract_logger_metrics(self),
+        }
+
+        if action_values is not None:
+            action_array = np.asarray(action_values, dtype=float).reshape(-1)
+            if action_array.size and np.isfinite(action_array).all():
+                payload["action_mean"] = float(action_array.mean())
+                payload["action_std"] = float(action_array.std())
+                payload["action_min"] = float(action_array.min())
+                payload["action_max"] = float(action_array.max())
+
+        self.recorder.record(
+            "training_step",
+            phase=self.phase,
+            algorithm=self.algorithm,
+            seed=self.seed,
+            timestep=int(self.num_timesteps),
+            **payload,
+        )
+        return True
+
+    def _on_training_end(self) -> None:
+        self.recorder.record(
+            "training_finished",
+            phase=self.phase,
+            algorithm=self.algorithm,
+            seed=self.seed,
+            timestep=int(self.num_timesteps),
+            mean_reward_100=(
+                float(np.mean(self._reward_window))
+                if self._reward_window
+                else None
+            ),
+            **_extract_logger_metrics(self),
+        )
 
 
 class ValidationSharpeCallback(BaseCallback):
@@ -24,6 +159,10 @@ class ValidationSharpeCallback(BaseCallback):
         patience_evals: int,
         min_improvement: float,
         output_dir: Path,
+        recorder: TrainingEventRecorder | None = None,
+        phase: str = "development",
+        algorithm: str | None = None,
+        seed: int | None = None,
         verbose: int = 0,
     ) -> None:
         super().__init__(verbose)
@@ -44,10 +183,11 @@ class ValidationSharpeCallback(BaseCallback):
         self.patience_evals = int(patience_evals)
         self.min_improvement = float(min_improvement)
         self.output_dir = Path(output_dir)
-        self.output_dir.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        self.recorder = recorder
+        self.phase = str(phase)
+        self.algorithm = algorithm
+        self.seed = int(seed) if seed is not None else None
 
         self.records: list[dict[str, object]] = []
         self.best_sharpe = float("-inf")
@@ -71,9 +211,7 @@ class ValidationSharpeCallback(BaseCallback):
             self.validation_env_factory(),
             strategy_name="validation",
         )
-        validation_metrics = calculate_metrics(
-            validation_history
-        )
+        validation_metrics = calculate_metrics(validation_history)
         sharpe = float(validation_metrics["sharpe_ratio"])
         eligible = self.num_timesteps >= self.min_timesteps
         finite_sharpe = math.isfinite(sharpe)
@@ -82,38 +220,58 @@ class ValidationSharpeCallback(BaseCallback):
         if eligible and finite_sharpe:
             improved = (
                 self.best_timestep is None
-                or sharpe
-                > self.best_sharpe + self.min_improvement
+                or sharpe > self.best_sharpe + self.min_improvement
             )
 
         if improved:
             self.best_sharpe = sharpe
             self.best_timestep = int(self.num_timesteps)
             self.no_improve_evals = 0
-            self.model.save(
-                str(self.output_dir / "best_model")
-            )
+            self.model.save(str(self.output_dir / "best_model"))
         elif eligible:
             self.no_improve_evals += 1
 
-        self.records.append(
-            {
-                "timestep": int(self.num_timesteps),
-                "sharpe_ratio": (
-                    sharpe if finite_sharpe else None
-                ),
-                "eligible_for_stopping": bool(eligible),
-                "improved": bool(improved),
-                "no_improve_evals": int(self.no_improve_evals),
-            }
-        )
+        record = {
+            "timestep": int(self.num_timesteps),
+            "sharpe_ratio": sharpe if finite_sharpe else None,
+            "total_return": _finite_number(validation_metrics.get("total_return")),
+            "maximum_drawdown": _finite_number(
+                validation_metrics.get("maximum_drawdown")
+            ),
+            "turnover": _finite_number(validation_metrics.get("turnover")),
+            "eligible_for_stopping": bool(eligible),
+            "improved": bool(improved),
+            "no_improve_evals": int(self.no_improve_evals),
+        }
+        self.records.append(record)
         self._write_curve()
 
-        if (
-            eligible
-            and self.no_improve_evals >= self.patience_evals
-        ):
+        if self.recorder is not None:
+            self.recorder.record(
+                "validation_evaluation",
+                phase=self.phase,
+                algorithm=self.algorithm,
+                seed=self.seed,
+                timestep=int(self.num_timesteps),
+                **{key: value for key, value in record.items() if key != "timestep"},
+            )
+
+        if eligible and self.no_improve_evals >= self.patience_evals:
             self.stopped_for_plateau = True
+            if self.recorder is not None:
+                self.recorder.record(
+                    "validation_plateau",
+                    phase=self.phase,
+                    algorithm=self.algorithm,
+                    seed=self.seed,
+                    timestep=int(self.num_timesteps),
+                    best_validation_timestep=self.best_timestep,
+                    best_validation_sharpe=(
+                        self.best_sharpe
+                        if math.isfinite(self.best_sharpe)
+                        else None
+                    ),
+                )
             return False
 
         return True

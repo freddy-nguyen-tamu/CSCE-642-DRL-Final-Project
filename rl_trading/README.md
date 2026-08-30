@@ -1,83 +1,58 @@
 # RL Trading
 
-Research project for reinforcement learning portfolio allocation.
+Research project for reinforcement-learning portfolio allocation using PPO, SAC, and TD3 against chronological historical ETF data and conventional baselines.
 
-Goals
+## One-command real experiment
 
-1. Build reproducible market and macro data pipelines.
-2. Build a custom portfolio environment.
-3. Train PPO, SAC, and TD3 agents.
-4. Compare agents with conventional portfolio baselines.
-5. Evaluate performance with chronological and walk forward tests.
+Run from the repository root (`/home/projects/CSCEDRL`). The root entrypoint automatically finds `rl_trading`, runs the Python correctness suite, downloads and sanity-checks Alpaca/FRED data, builds leakage-safe research splits, starts the live visualizer when Java/Node dependencies are available, trains the CPU-friendly laptop profile, freezes validation-based selection, refits, evaluates the unseen historical test, records a replay, and performs final sanity checks.
+
+```bash
+ALPACA_API_KEY_ID='YOUR_KEY' ALPACA_API_SECRET_KEY='YOUR_SECRET' FRED_API_KEY='YOUR_FRED_KEY' ALPACA_DATA_FEED='iex' python run_rl.py --run-id laptop_research_2026 --profile laptop --feed iex
+```
+
+Use a new run id for every frozen experiment. If the processed dataset is already present and has passed the saved manifest checks, add `--reuse-data`. The larger five-seed / one-million-step configuration remains available as `--profile research` for stronger hardware.
+
+## Laptop profile
+
+The default laptop profile keeps all three algorithms but reduces the compute burden to three seeds, a 120,000-step maximum development budget, earlier validation-based plateau stopping, 64×64 networks, smaller SAC/TD3 replay buffers, fewer off-policy gradient updates, and explicit CPU thread limits. This still performs real reinforcement-learning updates; it is not the tiny smoke configuration used by tests.
+
+## Recorded learning and replay
+
+Every experiment writes an append-only event stream to:
+
+```text
+results/experiments/<run-id>/replay/events.jsonl
+```
+
+The stream records training checkpoints, rewards, validation Sharpe/return/drawdown, portfolio state, action statistics, available optimizer losses, selection freeze, final test results, baselines, and the final evidence verdict. A replay manifest stores the event count and SHA-256 so the training history can be replayed after training finishes.
+
+When the visualizer starts successfully, open:
+
+```text
+http://localhost:5173
+```
+
+The Vue interface supports live updates plus play/pause, speed control, and timeline scrubbing over completed replays.
+
+## Visualizer engineering stack
+
+The visualizer deliberately keeps optional enterprise integrations out of the training critical path:
+
+- Vue 3 and Chart.js for the browser UI.
+- Java and Spring Boot for REST/SSE APIs.
+- Hibernate / Spring Data JPA with H2 SQL for indexed run metadata.
+- Optional MongoDB event mirroring for NoSQL storage.
+- Optional Apache Kafka event publishing.
+- Apache Commons CSV export.
+- Optional Microsoft Azure Blob Storage replay archival.
+- Optional JIRA REST issue creation.
+- JUnit/Mockito, Vitest, and the existing pytest suite for TDD-oriented coverage.
+- GitHub Actions for Python, Vue, and Spring CI plus optional Azure delivery.
+
+Training remains valid when Kafka, MongoDB, Azure, JIRA, or the visualizer are unavailable because the local JSONL replay is authoritative.
 
 ## Testing
 
-Run the complete suite:
+The Python gate compiles `src`, `scripts`, and tests, then runs the full deterministic pytest suite including real tiny Stable Baselines3 PPO/SAC/TD3 smoke training. It writes detailed text and JUnit reports under `results/test_reports/`.
 
-```bash
-python run_all_tests.py
-```
-
-The runner performs Python compilation first and then executes the complete pytest suite.
-
-The console output includes:
-
-Individual test names and outcomes.
-
-Failure details.
-
-Warnings.
-
-Slow test durations.
-
-Results grouped by test file.
-
-Results grouped by test category.
-
-Session runtime.
-
-Python and platform information.
-
-The runner also writes:
-
-```text
-results/test_reports/latest_test_run.txt
-results/test_reports/latest_junit.xml
-```
-
-A successful run returns exit code zero.
-
-Any compilation failure, collection failure, fixture failure, test failure, or pytest error returns a nonzero exit code.
-
-## Evaluation and RL smoke verification
-
-The complete test suite also verifies the conventional portfolio baselines, portfolio evaluation metrics, common strategy comparison, deterministic agent backtesting, agent construction, training orchestration, and tiny real Stable Baselines3 training runs for PPO, SAC, and TD3.
-
-Run everything with:
-
-```bash
-python run_all_tests.py
-```
-
-The PPO, SAC, and TD3 tests use tiny deterministic test only configurations so they verify model construction, training, prediction, model saving, and evaluation without performing a full financial experiment.
-
-Passing the RL smoke tests does not mean a strategy is profitable or statistically validated. Full model evaluation must still use chronological held out data, multiple seeds, realistic transaction costs, and comparison against conventional baselines.
-
-
-## Full historical RL experiment
-
-The production experiment trains PPO, SAC, and TD3 across five seeds, selects training horizons using 2023-2024 validation only, freezes that selection, refits from scratch on all usable pretest data through 2024, and only then evaluates 2025 through August 2026 against SPY and conventional baselines.
-
-Fast correctness gate:
-
-```bash
-python run_all_tests.py
-```
-
-Full experiment:
-
-```bash
-python scripts/run_experiment.py --run-id final_research_2026
-```
-
-A passing software suite does not imply profitability. The final result supports an outperformance claim only if the frozen historical test satisfies all configured return, Sharpe, and moving-block-bootstrap conditions.
+Passing smoke tests proves that the software path works; it does not prove profitability. The final historical outperformance claim is supported only if the frozen test satisfies every configured return, Sharpe, and moving-block-bootstrap condition.
