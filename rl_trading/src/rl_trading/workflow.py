@@ -16,6 +16,7 @@ from rl_trading.data.dataset import build_research_dataset
 from rl_trading.data.downloader import download_all_data
 from rl_trading.experiment.runner import run_full_experiment
 from rl_trading.utils.paths import CONFIG_DIR, PROJECT_ROOT, RESULTS_DIR
+from rl_trading.utils.runtime import load_environment_file
 from rl_trading.validation.sanity import (
     sanity_check_processed_dataset,
     sanity_check_raw_data,
@@ -24,6 +25,14 @@ from rl_trading.validation.sanity import (
 
 
 REPOSITORY_ROOT = PROJECT_ROOT.parent
+
+
+def _load_project_environment() -> dict[str, str]:
+    """Load rl_trading/.env while preserving explicitly exported values."""
+    return load_environment_file(
+        PROJECT_ROOT / ".env",
+        override=False,
+    )
 
 
 def _write_report(name: str, payload: dict[str, Any]) -> Path:
@@ -38,6 +47,7 @@ def _write_report(name: str, payload: dict[str, Any]) -> Path:
 
 
 def _require_data_credentials() -> None:
+    _load_project_environment()
     missing = [
         name
         for name in [
@@ -199,6 +209,7 @@ def run_workflow(
     run_tests: bool,
     visualizer: bool,
 ) -> dict[str, Any]:
+    _load_project_environment()
     started = datetime.now(timezone.utc).isoformat()
     if run_tests:
         run_test_gate()

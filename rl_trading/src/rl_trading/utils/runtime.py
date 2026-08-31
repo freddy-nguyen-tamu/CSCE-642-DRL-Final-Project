@@ -1,7 +1,115 @@
 from __future__ import annotations
 
 import os
+import re
+from pathlib import Path
 from typing import Any
+
+
+_ENVIRONMENT_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _parse_environment_value(value: str, *, line_number: int) -> str:
+    """Parse one dotenv value without evaluating shell expressions."""
+    value = value.strip()
+    if not value:
+        return ""
+
+    if value[0] in {"'", '"'}:
+        quote = value[0]
+        escaped = False
+        closing_index = None
+        for index in range(1, len(value)):
+            character = value[index]
+            if quote == '"' and character == "\\" and not escaped:
+                escaped = True
+                continue
+            if character == quote and not escaped:
+                closing_index = index
+                break
+            escaped = False
+
+        if closing_index is None:
+            raise ValueError(
+                f"Invalid .env line {line_number}: unterminated quoted value"
+            )
+
+        remainder = value[closing_index + 1 :].strip()
+        if remainder and not remainder.startswith("#"):
+            raise ValueError(
+                f"Invalid .env line {line_number}: unexpected text after quoted value"
+            )
+
+        parsed = value[1:closing_index]
+        if quote == '"':
+            parsed = (
+                parsed.replace(r"\n", "\n")
+                .replace(r"\r", "\r")
+                .replace(r"\t", "\t")
+                .replace(r'\"', '"')
+                .replace(r"\\", "\\")
+            )
+        return parsed
+
+    comment_match = re.search(r"\s+#", value)
+    if comment_match:
+        value = value[: comment_match.start()].rstrip()
+    return value
+
+
+def load_environment_file(
+    path: str | Path,
+    *,
+    override: bool = False,
+) -> dict[str, str]:
+    """Load a dotenv-style file into ``os.environ`` without exposing secrets.
+
+    Existing process environment variables win by default. The parser accepts
+    blank lines, comments, optional ``export`` prefixes, quoted values, and
+    unquoted ``KEY=value`` entries. It intentionally does not execute shell
+    substitutions or commands.
+    """
+    environment_path = Path(path)
+    if not environment_path.exists():
+        return {}
+    if not environment_path.is_file():
+        raise ValueError(
+            f"Environment path is not a file: {environment_path}"
+        )
+
+    loaded: dict[str, str] = {}
+    for line_number, raw_line in enumerate(
+        environment_path.read_text(encoding="utf_8_sig").splitlines(),
+        start=1,
+    ):
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+
+        if line.startswith("export "):
+            line = line[len("export ") :].lstrip()
+
+        if "=" not in line:
+            raise ValueError(
+                f"Invalid .env line {line_number}: expected KEY=VALUE"
+            )
+
+        key, raw_value = line.split("=", 1)
+        key = key.strip()
+        if not _ENVIRONMENT_KEY.fullmatch(key):
+            raise ValueError(
+                f"Invalid .env line {line_number}: invalid variable name"
+            )
+
+        value = _parse_environment_value(
+            raw_value,
+            line_number=line_number,
+        )
+        if override or key not in os.environ:
+            os.environ[key] = value
+            loaded[key] = value
+
+    return loaded
 
 
 def configure_training_runtime(

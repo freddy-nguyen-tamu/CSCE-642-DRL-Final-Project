@@ -6,11 +6,13 @@ Research project for reinforcement-learning portfolio allocation using PPO, SAC,
 
 Run from the repository root (`/home/projects/CSCEDRL`). The root entrypoint automatically finds `rl_trading`, runs the Python correctness suite, downloads and sanity-checks Alpaca/FRED data, builds leakage-safe research splits, starts the live visualizer when Java/Node dependencies are available, trains the CPU-friendly laptop profile, freezes validation-based selection, refits, evaluates the unseen historical test, records a replay, and performs final sanity checks.
 
+Store local data credentials in `rl_trading/.env` using the names from `.env.example`. The launcher automatically loads that file before data access; values already exported in the shell take precedence and are never overwritten. The `.env` file is Git-ignored and must not be committed.
+
 ```bash
-ALPACA_API_KEY_ID='YOUR_KEY' ALPACA_API_SECRET_KEY='YOUR_SECRET' FRED_API_KEY='YOUR_FRED_KEY' ALPACA_DATA_FEED='iex' python run_rl.py --run-id laptop_research_2026 --profile laptop --feed iex
+python run_rl.py --run-id laptop_research_2026 --profile laptop
 ```
 
-Use a new run id for every frozen experiment. If the processed dataset is already present and has passed the saved manifest checks, add `--reuse-data`. The larger five-seed / one-million-step configuration remains available as `--profile research` for stronger hardware.
+Use a new run id for every frozen experiment. If the processed dataset is already present and has passed the saved manifest checks, add `--reuse-data`. Pass `--feed iex` or `--feed sip` only when you want to override `ALPACA_DATA_FEED` from `.env`. The larger five-seed / one-million-step configuration remains available as `--profile research` for stronger hardware.
 
 ## Laptop profile
 
