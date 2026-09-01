@@ -10,7 +10,48 @@ from rl_trading.data.sources.http import get_json
 
 
 URL = "https://api.stlouisfed.org/fred/series/observations"
-FULL_REALTIME_START = "1776-07-04"
+
+# FRED JSON requests allow at most 2,000 vintage dates. A real-time window
+# cannot contain more vintage dates than calendar dates, so 1,000-day chunks
+# leave a wide safety margin while keeping the number of requests modest.
+MAX_REALTIME_DAYS_PER_REQUEST = 1000
+
+
+def _build_realtime_windows(
+    start_date: str,
+    end_date: str,
+) -> list[tuple[str, str]]:
+    """Split a research period into bounded, gap-free FRED real-time windows."""
+    try:
+        start = pd.Timestamp(start_date).normalize()
+        end = pd.Timestamp(end_date).normalize()
+    except (TypeError, ValueError) as exc:
+        raise ValueError("FRED dates must be valid dates") from exc
+
+    if start > end:
+        raise ValueError("FRED start_date must be on or before end_date")
+
+    windows: list[tuple[str, str]] = []
+    cursor = start
+    width = pd.Timedelta(
+        days=MAX_REALTIME_DAYS_PER_REQUEST - 1
+    )
+    one_day = pd.Timedelta(days=1)
+
+    while cursor <= end:
+        window_end = min(
+            cursor + width,
+            end,
+        )
+        windows.append(
+            (
+                cursor.date().isoformat(),
+                window_end.date().isoformat(),
+            )
+        )
+        cursor = window_end + one_day
+
+    return windows
 
 
 def fetch_macro_data(
@@ -21,7 +62,7 @@ def fetch_macro_data(
     *,
     release_lag_business_days: int = 1,
 ) -> pd.DataFrame:
-    """Fetch FRED initial releases and expose values only after availability."""
+    """Fetch point-in-time FRED initial releases without exceeding vintage limits."""
     api_key = os.environ.get("FRED_API_KEY")
     if not api_key:
         raise RuntimeError("FRED_API_KEY is required")
@@ -32,6 +73,11 @@ def fetch_macro_data(
     if release_lag_business_days < 0:
         raise ValueError("release lag must be nonnegative")
 
+    realtime_windows = _build_realtime_windows(
+        start_date,
+        end_date,
+    )
+
     output_dir = Path(output_dir)
     output_dir.mkdir(
         parents=True,
@@ -40,61 +86,78 @@ def fetch_macro_data(
 
     events: list[tuple[pd.Timestamp, str, float]] = []
     raw_rows: list[dict] = []
+    seen_releases: set[
+        tuple[str, pd.Timestamp, pd.Timestamp]
+    ] = set()
 
     for series_id in series_ids:
-        payload = get_json(
-            URL,
-            params={
-                "series_id": series_id,
-                "api_key": api_key,
-                "file_type": "json",
-                "output_type": 4,
-                "observation_start": start_date,
-                "observation_end": end_date,
-                "realtime_start": FULL_REALTIME_START,
-                "realtime_end": end_date,
-                "sort_order": "asc",
-                "limit": 100000,
-            },
-        )
-
-        for observation in payload.get("observations", []):
-            value = observation.get("value")
-            if value in (
-                None,
-                ".",
-            ):
-                continue
-
-            initial_release_at = pd.Timestamp(
-                observation["realtime_start"]
-            ).normalize()
-            available_at = (
-                initial_release_at
-                + BDay(release_lag_business_days)
-            ).normalize()
-
-            numeric_value = float(value)
-            observation_timestamp = pd.Timestamp(
-                observation["date"]
-            ).normalize()
-
-            raw_rows.append(
-                {
+        for realtime_start, realtime_end in realtime_windows:
+            payload = get_json(
+                URL,
+                params={
                     "series_id": series_id,
-                    "timestamp": observation_timestamp,
-                    "initial_release_at": initial_release_at,
-                    "available_at": available_at,
-                    "value": numeric_value,
-                }
+                    "api_key": api_key,
+                    "file_type": "json",
+                    "output_type": 4,
+                    "observation_start": start_date,
+                    "observation_end": end_date,
+                    "realtime_start": realtime_start,
+                    "realtime_end": realtime_end,
+                    "sort_order": "asc",
+                    "limit": 100000,
+                },
             )
-            events.append(
-                (
-                    available_at,
+
+            for observation in payload.get(
+                "observations",
+                [],
+            ):
+                value = observation.get("value")
+                if value in (
+                    None,
+                    ".",
+                ):
+                    continue
+
+                initial_release_at = pd.Timestamp(
+                    observation["realtime_start"]
+                ).normalize()
+                observation_timestamp = pd.Timestamp(
+                    observation["date"]
+                ).normalize()
+                release_key = (
                     series_id,
-                    numeric_value,
+                    observation_timestamp,
+                    initial_release_at,
                 )
-            )
+
+                if release_key in seen_releases:
+                    continue
+
+                seen_releases.add(release_key)
+
+                available_at = (
+                    initial_release_at
+                    + BDay(release_lag_business_days)
+                ).normalize()
+                numeric_value = float(value)
+
+                raw_rows.append(
+                    {
+                        "series_id": series_id,
+                        "timestamp": observation_timestamp,
+                        "initial_release_at": initial_release_at,
+                        "available_at": available_at,
+                        "value": numeric_value,
+                    }
+                )
+                events.append(
+                    (
+                        available_at,
+                        series_id,
+                        numeric_value,
+                    )
+                )
 
     if not events:
         raise ValueError(
