@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -21,6 +22,7 @@ FRONTEND = HERE / "frontend"
 RUNTIME = HERE / "runtime"
 LOG_DIR = RUNTIME / "logs"
 PID_FILE = RUNTIME / "processes.json"
+FRONTEND_DEPENDENCY_STAMP = RUNTIME / "frontend-package.sha256"
 
 BACKEND_HEALTH_URL = "http://127.0.0.1:8080/api/health"
 BACKEND_RUNS_URL = "http://127.0.0.1:8080/api/runs"
@@ -58,16 +60,40 @@ def _require(command: str) -> None:
         raise RuntimeError(f"Required command is not installed: {command}")
 
 
+def _frontend_package_digest() -> str:
+    package_json = FRONTEND / "package.json"
+    return hashlib.sha256(package_json.read_bytes()).hexdigest()
+
+
 def _frontend_install(log) -> None:
-    if (FRONTEND / "node_modules").exists():
+    digest = _frontend_package_digest()
+    installed_digest = ""
+    try:
+        installed_digest = FRONTEND_DEPENDENCY_STAMP.read_text(
+            encoding="utf_8"
+        ).strip()
+    except OSError:
+        pass
+
+    if (FRONTEND / "node_modules").exists() and installed_digest == digest:
         return
-    _say("Installing Vue dependencies for the first run...")
+
+    action = (
+        "Installing Vue dependencies for the first run..."
+        if not (FRONTEND / "node_modules").exists()
+        else "Refreshing Vue dependencies after package.json changed..."
+    )
+    _say(action)
     subprocess.run(
         ["npm", "install", "--no-audit", "--no-fund"],
         cwd=FRONTEND,
         stdout=log,
         stderr=subprocess.STDOUT,
         check=True,
+    )
+    FRONTEND_DEPENDENCY_STAMP.write_text(
+        digest + "\n",
+        encoding="utf_8",
     )
 
 
@@ -308,9 +334,15 @@ def main() -> int:
     )
     parser.add_argument("--background", action="store_true")
     args = parser.parse_args()
-    start(Path(args.results_dir), background=args.background)
+    try:
+        start(Path(args.results_dir), background=args.background)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        _say(f"Startup failed: {exc}")
+        return 1
     return 0
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+

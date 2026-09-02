@@ -16,7 +16,6 @@
   <properties>
     <java.version>17</java.version>
     <azure.storage.blob.version>12.28.0</azure.storage.blob.version>
-    <mongodb.driver.version>5.2.1</mongodb.driver.version>
     <commons.csv.version>1.12.0</commons.csv.version>
   </properties>
   <dependencies>
@@ -40,7 +39,6 @@
     <dependency>
       <groupId>org.mongodb</groupId>
       <artifactId>mongodb-driver-sync</artifactId>
-      <version>${mongodb.driver.version}</version>
     </dependency>
     <dependency>
       <groupId>com.azure</groupId>
@@ -67,3 +65,5 @@
     </plugins>
   </build>
 </project>
+
+

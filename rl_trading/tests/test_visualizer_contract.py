@@ -63,6 +63,7 @@ def test_visualizer_startup_waits_for_backend_before_frontend() -> None:
     ).read_text(encoding="utf_8")
 
     assert "BACKEND_RUNS_URL" in startup
+    assert "FRONTEND_DEPENDENCY_STAMP" in startup
     assert "_wait_until_ready" in startup
     assert startup.index("Starting Spring / Hibernate backend") < startup.index(
         "Starting Vue visualizer"
@@ -70,3 +71,25 @@ def test_visualizer_startup_waits_for_backend_before_frontend() -> None:
     assert "jdbc:h2:mem:cscedrl_visualizer" in application
     assert "backendAvailable" in app
     assert "Waiting for the first training event" in app
+
+def test_optional_mongodb_does_not_autoconfigure_or_mix_driver_versions() -> None:
+    backend = PROJECT_ROOT / "visualizer" / "backend"
+    pom = (backend / "pom.xml").read_text(encoding="utf_8")
+    application = (
+        backend
+        / "src/main/java/edu/tamu/cscedrl/visualizer/VisualizerApplication.java"
+    ).read_text(encoding="utf_8")
+
+    assert "mongodb-driver-sync" in pom
+    assert "mongodb.driver.version" not in pom
+    assert "MongoAutoConfiguration.class" in application
+
+
+def test_frontend_tests_do_not_install_unused_jsdom() -> None:
+    frontend = PROJECT_ROOT / "visualizer" / "frontend"
+    package = (frontend / "package.json").read_text(encoding="utf_8")
+    vite = (frontend / "vite.config.js").read_text(encoding="utf_8")
+
+    assert '"jsdom"' not in package
+    assert "environment: 'node'" in vite
+
