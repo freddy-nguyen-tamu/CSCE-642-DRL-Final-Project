@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 import argparse
@@ -25,6 +26,10 @@ from rl_trading.validation.sanity import (
 
 
 REPOSITORY_ROOT = PROJECT_ROOT.parent
+
+
+def _progress(message: str) -> None:
+    print(f"[CSCEDRL] {message}", flush=True)
 
 
 def _load_project_environment() -> dict[str, str]:
@@ -64,6 +69,7 @@ def _require_data_credentials() -> None:
 
 
 def run_test_gate() -> None:
+    _progress("Running the correctness gate before touching research data...")
     result = subprocess.run(
         [sys.executable, str(PROJECT_ROOT / "run_all_tests.py")],
         cwd=PROJECT_ROOT,
@@ -73,10 +79,12 @@ def run_test_gate() -> None:
         raise RuntimeError(
             f"Fast correctness gate failed with exit code {result.returncode}"
         )
+    _progress("Correctness gate passed.")
 
 
 def download_raw_data(*, feed: str | None = None) -> dict[str, Any]:
     """Download only the configured raw sources and validate them."""
+    _progress("Loading Alpaca and FRED credentials from rl_trading/.env...")
     _require_data_credentials()
     data_config = load_yaml(CONFIG_DIR / "data.yaml")
     selected_feed = str(
@@ -89,6 +97,10 @@ def download_raw_data(*, feed: str | None = None) -> dict[str, Any]:
     os.environ["ALPACA_DATA_FEED"] = selected_feed
 
     raw_dir = PROJECT_ROOT / data_config["raw_dir"]
+    _progress(
+        "Downloading historical market and point-in-time macro data "
+        f"(Alpaca feed={selected_feed}). This can take a few minutes..."
+    )
     download_all_data(
         data_config["symbols"],
         data_config["start_date"],
@@ -102,15 +114,18 @@ def download_raw_data(*, feed: str | None = None) -> dict[str, Any]:
             1,
         ),
     )
-    return sanity_check_raw_data(
+    report = sanity_check_raw_data(
         raw_dir,
         expected_symbols=data_config["symbols"],
         expected_macro_series=data_config.get("macro_series", []),
     )
+    _progress("Raw Alpaca/FRED data downloaded and sanity-checked.")
+    return report
 
 
 def build_dataset_from_raw() -> dict[str, Any]:
     """Build and validate the causal research dataset from saved raw files."""
+    _progress("Building causal features and chronological research splits...")
     data_config = load_yaml(CONFIG_DIR / "data.yaml")
     experiment_config = load_yaml(CONFIG_DIR / "experiment.yaml")
     environment_config = load_yaml(CONFIG_DIR / "environment.yaml")
@@ -138,11 +153,13 @@ def build_dataset_from_raw() -> dict[str, Any]:
         output_dir=research_dir,
         benchmark_symbol=environment_config["benchmark_symbol"],
     )
-    return sanity_check_processed_dataset(
+    report = sanity_check_processed_dataset(
         research_dir,
         expected_symbols=data_config["symbols"],
         feature_columns=environment_config["feature_columns"],
     )
+    _progress("Processed research dataset built and sanity-checked.")
+    return report
 
 
 def prepare_data(*, feed: str | None = None) -> dict[str, Any]:
@@ -178,6 +195,11 @@ def _start_visualizer() -> dict[str, Any]:
             "started": False,
             "reason": f"Visualizer launcher is missing: {launcher}",
         }
+
+    _progress(
+        "Starting the Spring/Vue visualizer. First startup can take longer "
+        "while Maven or npm prepares dependencies..."
+    )
     result = subprocess.run(
         [
             sys.executable,
@@ -188,15 +210,13 @@ def _start_visualizer() -> dict[str, Any]:
         ],
         cwd=PROJECT_ROOT,
         text=True,
-        capture_output=True,
         check=False,
     )
     return {
         "started": result.returncode == 0,
         "returncode": result.returncode,
-        "stdout": result.stdout.strip(),
-        "stderr": result.stderr.strip(),
         "url": "http://localhost:5173",
+        "logs": str(PROJECT_ROOT / "visualizer" / "runtime" / "logs"),
     }
 
 
@@ -211,22 +231,13 @@ def run_workflow(
 ) -> dict[str, Any]:
     _load_project_environment()
     started = datetime.now(timezone.utc).isoformat()
+    _progress(
+        f"Run {run_id!r} starting with profile={profile!r}"
+        + (" and reusable data." if reuse_data else ".")
+    )
+
     if run_tests:
         run_test_gate()
-
-    preflight = (
-        validate_reusable_data()
-        if reuse_data
-        else prepare_data(feed=feed)
-    )
-    preflight_path = _write_report(
-        f"{run_id}_preflight.json",
-        {
-            "run_id": run_id,
-            "started_at_utc": started,
-            **preflight,
-        },
-    )
 
     visualizer_status = (
         _start_visualizer()
@@ -238,18 +249,44 @@ def run_workflow(
             "VISUALIZER_INGEST_URL",
             "http://127.0.0.1:8080/api/ingest",
         )
-    elif visualizer:
-        print(
-            "Visualizer did not start automatically; training will continue and "
-            "the replay log will still be recorded."
+        _progress(
+            "Visualizer ready at http://localhost:5173. "
+            "It will populate as soon as the first training event is recorded."
         )
-        if visualizer_status.get("stderr"):
-            print(visualizer_status["stderr"])
+    elif visualizer:
+        _progress(
+            "Visualizer did not start automatically. Training will continue; "
+            "the append-only replay will still be recorded."
+        )
+        if visualizer_status.get("logs"):
+            _progress(f"Visualizer logs: {visualizer_status['logs']}")
 
+    if reuse_data:
+        _progress("Validating the existing raw and processed dataset...")
+        preflight = validate_reusable_data()
+        _progress("Reusable dataset passed manifest and sanity checks.")
+    else:
+        preflight = prepare_data(feed=feed)
+
+    preflight_path = _write_report(
+        f"{run_id}_preflight.json",
+        {
+            "run_id": run_id,
+            "started_at_utc": started,
+            **preflight,
+        },
+    )
+    _progress(f"Preflight report saved to {preflight_path}.")
+
+    _progress(
+        "Starting PPO, SAC, and TD3 development training. "
+        "Progress lines below are also written to the replay log."
+    )
     verdict = run_full_experiment(
         run_id,
         profile_name=profile,
     )
+    _progress("Training and frozen-test evaluation finished.")
     run_dir = RESULTS_DIR / "experiments" / run_id
     final_sanity = sanity_check_run(run_dir)
     final_path = _write_report(

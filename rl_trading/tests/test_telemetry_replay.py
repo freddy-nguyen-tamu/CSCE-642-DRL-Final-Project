@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 import hashlib
@@ -51,3 +52,39 @@ def test_replay_loader_rejects_nonmonotonic_sequence(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="strictly increasing"):
         load_replay_events(path)
+
+
+def test_training_progress_is_visible_without_spamming_every_event(
+    tmp_path,
+    monkeypatch,
+    capsys,
+) -> None:
+    monkeypatch.setenv("CSCEDRL_CONSOLE_PROGRESS", "1")
+    monkeypatch.setenv("CSCEDRL_CONSOLE_STEP_EVERY", "5000")
+
+    recorder = TrainingEventRecorder(tmp_path, "console-demo")
+    recorder.record(
+        "training_step",
+        phase="development",
+        algorithm="ppo",
+        seed=7,
+        timestep=1000,
+        mean_reward_100=0.01,
+    )
+    assert capsys.readouterr().out == ""
+
+    recorder.record(
+        "training_step",
+        phase="development",
+        algorithm="ppo",
+        seed=7,
+        timestep=5000,
+        mean_reward_100=0.02,
+        latest_reward=-0.01,
+        portfolio_value=101234.5,
+    )
+    output = capsys.readouterr().out
+    assert "[training]" in output
+    assert "PPO seed 7" in output
+    assert "step 5,000" in output
+    assert "reward100=0.02000" in output

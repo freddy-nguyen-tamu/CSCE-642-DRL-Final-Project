@@ -1,16 +1,35 @@
 const json = async (response) => {
   if (!response.ok) {
     const text = await response.text()
-    throw new Error(`${response.status} ${response.statusText}: ${text}`)
+    const detail = text.trim()
+    const suffix = detail && detail.length < 300 ? `: ${detail}` : ''
+    throw new Error(`Visualizer backend returned HTTP ${response.status}${suffix}`)
   }
   return response.json()
 }
 
-export const listRuns = () => fetch('/api/runs').then(json)
-export const getArtifacts = (runId) => fetch(`/api/runs/${encodeURIComponent(runId)}/artifacts`).then(json)
-export const getReplay = (runId) => fetch(`/api/runs/${encodeURIComponent(runId)}/replay`).then(json)
+const requestJson = async (url, options = undefined) => {
+  try {
+    return await fetch(url, options).then(json)
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new Error(
+        'Visualizer backend is still starting or unavailable. This page will retry automatically.',
+      )
+    }
+    throw error
+  }
+}
+
+export const listRuns = () => requestJson('/api/runs')
+export const getArtifacts = (runId) =>
+  requestJson(`/api/runs/${encodeURIComponent(runId)}/artifacts`)
+export const getReplay = (runId) =>
+  requestJson(`/api/runs/${encodeURIComponent(runId)}/replay`)
 export const getEvents = (runId, afterSequence = 0) =>
-  fetch(`/api/runs/${encodeURIComponent(runId)}/events?afterSequence=${afterSequence}&limit=5000`).then(json)
+  requestJson(
+    `/api/runs/${encodeURIComponent(runId)}/events?afterSequence=${afterSequence}&limit=5000`,
+  )
 
 export const openEventStream = (runId, afterSequence, onEvent, onError) => {
   const source = new EventSource(
@@ -24,7 +43,7 @@ export const openEventStream = (runId, afterSequence, onEvent, onError) => {
 }
 
 export const archiveRun = (runId) =>
-  fetch(`/api/runs/${encodeURIComponent(runId)}/archive`, { method: 'POST' }).then(json)
+  requestJson(`/api/runs/${encodeURIComponent(runId)}/archive`, { method: 'POST' })
 
 export const createJiraIssue = (runId) =>
-  fetch(`/api/runs/${encodeURIComponent(runId)}/jira`, { method: 'POST' }).then(json)
+  requestJson(`/api/runs/${encodeURIComponent(runId)}/jira`, { method: 'POST' })

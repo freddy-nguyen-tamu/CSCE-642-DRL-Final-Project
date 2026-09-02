@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -44,3 +45,28 @@ def test_visualizer_stack_contains_requested_integration_layers() -> None:
     assert "python-tests" in workflow
     assert "vue-tests" in workflow
     assert "spring-tests" in workflow
+
+
+def test_visualizer_startup_waits_for_backend_before_frontend() -> None:
+    visualizer = PROJECT_ROOT / "visualizer"
+    startup = (visualizer / "start_visualizer.py").read_text(encoding="utf_8")
+    application = (
+        visualizer
+        / "backend"
+        / "src/main/resources/application.yml"
+    ).read_text(encoding="utf_8")
+    app = (
+        visualizer
+        / "frontend"
+        / "src"
+        / "App.vue"
+    ).read_text(encoding="utf_8")
+
+    assert "BACKEND_RUNS_URL" in startup
+    assert "_wait_until_ready" in startup
+    assert startup.index("Starting Spring / Hibernate backend") < startup.index(
+        "Starting Vue visualizer"
+    )
+    assert "jdbc:h2:mem:cscedrl_visualizer" in application
+    assert "backendAvailable" in app
+    assert "Waiting for the first training event" in app

@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 import hashlib
@@ -56,6 +57,87 @@ def _clean_payload(value: Any) -> Any:
     return str(value)
 
 
+def _format_console_number(value: Any, *, digits: int = 5) -> str:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return "—"
+    if not math.isfinite(number):
+        return "—"
+    return f"{number:.{digits}f}"
+
+
+def _format_console_event(event: dict[str, Any]) -> str | None:
+    event_type = str(event.get("event_type") or "")
+    algorithm = str(event.get("algorithm") or "").upper()
+    seed = event.get("seed")
+    timestep = event.get("timestep")
+    phase = str(event.get("phase") or "workflow")
+
+    context = phase
+    if algorithm:
+        context += f" {algorithm}"
+    if seed is not None:
+        context += f" seed {seed}"
+
+    if event_type == "training_step":
+        try:
+            step_every = int(
+                os.environ.get("CSCEDRL_CONSOLE_STEP_EVERY", "5000") or "5000"
+            )
+        except ValueError:
+            step_every = 5000
+        if step_every < 1:
+            step_every = 5000
+        if timestep is None or int(timestep) % step_every != 0:
+            return None
+        return (
+            f"{context} | step {int(timestep):,} | "
+            f"reward100={_format_console_number(event.get('mean_reward_100'))} | "
+            f"latest={_format_console_number(event.get('latest_reward'))} | "
+            f"value={_format_console_number(event.get('portfolio_value'), digits=2)}"
+        )
+
+    if event_type == "validation_evaluation":
+        return (
+            f"{context} | validation step {int(timestep or 0):,} | "
+            f"Sharpe={_format_console_number(event.get('sharpe_ratio'), digits=3)} | "
+            f"return={_format_console_number(event.get('total_return'), digits=4)} | "
+            f"drawdown={_format_console_number(event.get('maximum_drawdown'), digits=4)} | "
+            f"improved={bool(event.get('improved'))}"
+        )
+
+    labels = {
+        "run_started": "experiment started",
+        "development_run_started": "development run started",
+        "training_started": "training started",
+        "training_finished": "training finished",
+        "development_run_finished": "development run finished",
+        "validation_plateau": "validation plateau reached; early stopping",
+        "selection_frozen": "validation selection frozen",
+        "frozen_test_opened": "frozen test opened",
+        "refit_run_started": "final refit started",
+        "frozen_test_seed_result": "frozen-test seed evaluated",
+        "baseline_result": "baseline evaluated",
+        "outperformance_verdict": "outperformance verdict calculated",
+        "run_complete": "experiment complete",
+        "run_failed": "experiment failed",
+    }
+    label = labels.get(event_type)
+    if label is None:
+        return None
+
+    suffix = ""
+    if timestep is not None:
+        suffix += f" | step {int(timestep):,}"
+    if event_type == "development_run_finished":
+        best = event.get("best_validation_sharpe")
+        suffix += f" | best validation Sharpe={_format_console_number(best, digits=3)}"
+    if event_type == "run_failed":
+        suffix += f" | {event.get('error_type')}: {event.get('error_message')}"
+    return f"{context} | {label}{suffix}"
+
+
 class TrainingEventRecorder:
     """Append-only JSONL recorder used for live visualization and later replay."""
 
@@ -81,6 +163,10 @@ class TrainingEventRecorder:
             ingest_url
             or os.environ.get("VISUALIZER_INGEST_URL")
             or None
+        )
+        self.console_progress = (
+            str(os.environ.get("CSCEDRL_CONSOLE_PROGRESS", "1")).strip().lower()
+            not in {"0", "false", "no", "off"}
         )
 
         if self.event_path.exists() and self.event_path.stat().st_size:
@@ -133,6 +219,10 @@ class TrainingEventRecorder:
             self._last_occurred_at = occurred_at
 
         self._post_best_effort(event)
+        if self.console_progress:
+            line = _format_console_event(event)
+            if line:
+                print(f"[training] {line}", flush=True)
         return event
 
     def _post_best_effort(self, event: dict[str, Any]) -> None:

@@ -1,3 +1,4 @@
+
 <template>
   <main class="visualizer-shell">
     <section class="hero visualizer-hero">
@@ -11,8 +12,8 @@
         </p>
       </div>
       <div class="hero-actions">
-        <span :class="['status', liveConnected ? 'status-supported' : 'status-not-supported']">
-          {{ liveConnected ? 'LIVE' : 'OFFLINE / REPLAY' }}
+        <span :class="['status', backendAvailable ? 'status-supported' : '']">
+          {{ liveConnected ? 'LIVE' : backendAvailable ? 'READY / REPLAY' : 'CONNECTING' }}
         </span>
         <button type="button" @click="refreshRuns">Refresh runs</button>
       </div>
@@ -47,6 +48,9 @@
         </div>
       </div>
       <p v-if="errorMessage" class="error-message">{{ errorMessage }}</p>
+      <p v-else-if="backendAvailable && !runs.length" class="integration-message">
+        Visualizer is ready. Waiting for the first training event.
+      </p>
     </section>
 
     <section class="metric-grid">
@@ -274,6 +278,7 @@ const frameIndex = ref(-1)
 const isPlaying = ref(false)
 const playbackSpeed = ref(5)
 const liveConnected = ref(false)
+const backendAvailable = ref(false)
 const errorMessage = ref('')
 const integrationMessage = ref('')
 let stream = null
@@ -372,10 +377,13 @@ const formatTime = (value) => (value ? new Date(value).toLocaleString() : '—')
 const refreshRuns = async () => {
   try {
     runs.value = await listRuns()
+    backendAvailable.value = true
+    errorMessage.value = ''
     if (!selectedRunId.value && runs.value.length) {
       await selectRun(runs.value[0].runId)
     }
   } catch (error) {
+    backendAvailable.value = false
     errorMessage.value = String(error.message || error)
   }
 }
@@ -397,6 +405,7 @@ const selectRun = async (runId) => {
       getReplay(runId),
       getArtifacts(runId),
     ])
+    backendAvailable.value = true
     events.value = replay
     artifacts.value = runArtifacts
     frameIndex.value = Math.max(events.value.length - 1, 0)

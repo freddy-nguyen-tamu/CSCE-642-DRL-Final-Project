@@ -1,4 +1,7 @@
+
 from __future__ import annotations
+
+from datetime import timedelta
 
 from collections import defaultdict
 
@@ -117,7 +120,7 @@ def test_fred_source_chunks_realtime_range_and_keeps_initial_releases(
             if previous_end is not None:
                 assert (
                     realtime_start
-                    == previous_end + pd.Timedelta(days=1)
+                    == previous_end + timedelta(days=1)
                 )
 
             previous_end = realtime_end
@@ -150,7 +153,7 @@ def test_realtime_windows_cover_period_without_overlap() -> None:
         )
 
         if previous_end is not None:
-            assert start_at == previous_end + pd.Timedelta(days=1)
+            assert start_at == previous_end + timedelta(days=1)
 
         previous_end = end_at
 

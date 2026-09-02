@@ -1,6 +1,8 @@
+
 from __future__ import annotations
 
 import os
+from datetime import timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -33,10 +35,10 @@ def _build_realtime_windows(
 
     windows: list[tuple[str, str]] = []
     cursor = start
-    width = pd.Timedelta(
-        days=MAX_REALTIME_DAYS_PER_REQUEST - 1
+    width = timedelta(
+        days=int(MAX_REALTIME_DAYS_PER_REQUEST) - 1
     )
-    one_day = pd.Timedelta(days=1)
+    one_day = timedelta(days=1)
 
     while cursor <= end:
         window_end = min(

@@ -1,6 +1,7 @@
+
 # RL Trading
 
-This project answera a simple question: can reinforcement learning learn a useful ETF allocation policy that holds up against normal portfolio strategies on data it has never seen?
+This project asks a simple question: can reinforcement learning learn a useful ETF allocation policy that holds up against normal portfolio strategies on data it has never seen?
 
 It trains PPO, SAC, and TD3, compares them with SPY buy-and-hold, equal weight, momentum, mean variance, and risk parity, and keeps the final 2025–Aug 2026 test frozen until model selection is finished.
 
@@ -40,7 +41,7 @@ When the visualizer is available, open:
 http://localhost:5173
 ```
 
-The UI is Vue + Chart.js with a Spring Boot REST/SSE backend. Spring uses Hibernate/JPA with H2, with optional MongoDB, Kafka, Azure Blob Storage, and JIRA integrations. Python, Vue, and Java tests are wired into CI.
+The UI is Vue + Chart.js with a Spring Boot REST/SSE backend. Spring uses Hibernate/JPA with H2 as a replayable cache, with optional MongoDB, Kafka, Azure Blob Storage, and JIRA integrations. The launcher waits for the backend before opening Vue and prints periodic training/validation progress in the terminal. Python, Vue, and Java tests are wired into CI.
 
 ## Tests
 
