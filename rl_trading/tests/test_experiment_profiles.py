@@ -22,6 +22,8 @@ def test_laptop_profile_is_default_and_materially_lighter() -> None:
     assert laptop["max_training_timesteps"] == 120000
     assert laptop["validation_min_timesteps"] == 30000
     assert laptop["cpu_threads"] == 4
+    assert laptop["telemetry_freq"] == 250
+    assert research["telemetry_freq"] == 1000
     assert len(laptop["seeds"]) < len(research["seeds"])
     assert laptop["max_training_timesteps"] < research["max_training_timesteps"]
 

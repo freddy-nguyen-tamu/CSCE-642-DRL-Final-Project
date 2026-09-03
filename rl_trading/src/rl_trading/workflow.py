@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import argparse
@@ -15,6 +14,7 @@ import pandas as pd
 from rl_trading.config.loader import load_yaml
 from rl_trading.data.dataset import build_research_dataset
 from rl_trading.data.downloader import download_all_data
+from rl_trading.experiment.artifacts import validate_run_id
 from rl_trading.experiment.runner import run_full_experiment
 from rl_trading.utils.paths import CONFIG_DIR, PROJECT_ROOT, RESULTS_DIR
 from rl_trading.utils.runtime import load_environment_file
@@ -38,6 +38,18 @@ def _load_project_environment() -> dict[str, str]:
         PROJECT_ROOT / ".env",
         override=False,
     )
+
+
+def _ensure_new_run_id(run_id: str) -> str:
+    """Reject an existing experiment before tests, downloads, or services start."""
+    validated = validate_run_id(run_id)
+    run_dir = RESULTS_DIR / "experiments" / validated
+    if run_dir.exists() and any(run_dir.iterdir()):
+        raise FileExistsError(
+            "Experiment run already exists and will not be overwritten: "
+            f"{run_dir}"
+        )
+    return validated
 
 
 def _write_report(name: str, payload: dict[str, Any]) -> Path:
@@ -230,6 +242,7 @@ def run_workflow(
     visualizer: bool,
 ) -> dict[str, Any]:
     _load_project_environment()
+    run_id = _ensure_new_run_id(run_id)
     started = datetime.now(timezone.utc).isoformat()
     _progress(
         f"Run {run_id!r} starting with profile={profile!r}"
@@ -330,12 +343,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    run_workflow(
-        run_id=args.run_id,
-        profile=args.profile,
-        reuse_data=args.reuse_data,
-        feed=args.feed,
-        run_tests=not args.skip_tests,
-        visualizer=not args.no_visualizer,
-    )
+    try:
+        run_workflow(
+            run_id=args.run_id,
+            profile=args.profile,
+            reuse_data=args.reuse_data,
+            feed=args.feed,
+            run_tests=not args.skip_tests,
+            visualizer=not args.no_visualizer,
+        )
+    except FileExistsError as exc:
+        _progress(f"Cannot start run: {exc}")
+        return 2
     return 0

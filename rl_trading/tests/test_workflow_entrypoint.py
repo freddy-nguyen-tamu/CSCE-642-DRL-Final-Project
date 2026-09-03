@@ -65,3 +65,15 @@ def test_environment_file_loads_values_and_preserves_exports(
         "FRED_API_KEY",
         "ALPACA_DATA_FEED",
     }
+
+def test_existing_run_is_rejected_before_expensive_work() -> None:
+    project_root = Path(__file__).resolve().parents[1]
+    workflow = project_root / "src" / "rl_trading" / "workflow.py"
+    text = workflow.read_text(encoding="utf_8")
+    body = text.split("def run_workflow(", 1)[1]
+
+    assert "run_id = _ensure_new_run_id(run_id)" in body
+    assert body.index("run_id = _ensure_new_run_id(run_id)") < body.index("run_test_gate()")
+    assert body.index("run_id = _ensure_new_run_id(run_id)") < body.index("_start_visualizer()")
+    assert body.index("run_id = _ensure_new_run_id(run_id)") < body.index("prepare_data(feed=feed)")
+    assert "except FileExistsError as exc" in text

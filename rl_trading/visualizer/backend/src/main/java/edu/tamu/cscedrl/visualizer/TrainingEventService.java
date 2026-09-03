@@ -15,6 +15,7 @@ import java.util.Map;
 
 @Service
 public class TrainingEventService {
+    private static final long STALE_AFTER_SECONDS = 90L;
     private final TrainingEventRepository eventRepository;
     private final TrainingRunRepository runRepository;
     private final ObjectMapper objectMapper;
@@ -77,7 +78,7 @@ public class TrainingEventService {
         run.setCurrentSeed(entity.getSeed());
         run.setCurrentTimestep(entity.getTimestep());
         run.setLastSequence(sequence);
-        run.setUpdatedAt(Instant.now());
+        run.setUpdatedAt(entity.getOccurredAt());
         if ("run_complete".equals(entity.getEventType())) {
             run.setStatus("complete");
             run.setCompletedAt(entity.getOccurredAt());
@@ -128,6 +129,7 @@ public class TrainingEventService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> listRuns() {
         List<Map<String, Object>> result = new ArrayList<>();
+        Instant staleBefore = Instant.now().minusSeconds(STALE_AFTER_SECONDS);
         for (TrainingRunEntity run : runRepository.findAll()) {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("runId", run.getRunId());
@@ -141,9 +143,27 @@ public class TrainingEventService {
             row.put("startedAt", run.getStartedAt());
             row.put("completedAt", run.getCompletedAt());
             row.put("updatedAt", run.getUpdatedAt());
+            row.put(
+                "stale",
+                "running".equals(run.getStatus())
+                    && run.getCompletedAt() == null
+                    && run.getUpdatedAt() != null
+                    && run.getUpdatedAt().isBefore(staleBefore)
+            );
             result.add(row);
         }
-        result.sort((left, right) -> String.valueOf(right.get("runId")).compareTo(String.valueOf(left.get("runId"))));
+        result.sort((left, right) -> {
+            Instant leftUpdated = (Instant) left.get("updatedAt");
+            Instant rightUpdated = (Instant) right.get("updatedAt");
+            if (leftUpdated == null && rightUpdated == null) {
+                return String.valueOf(right.get("runId")).compareTo(String.valueOf(left.get("runId")));
+            }
+            if (leftUpdated == null) return 1;
+            if (rightUpdated == null) return -1;
+            int byUpdated = rightUpdated.compareTo(leftUpdated);
+            if (byUpdated != 0) return byUpdated;
+            return String.valueOf(right.get("runId")).compareTo(String.valueOf(left.get("runId")));
+        });
         return result;
     }
 

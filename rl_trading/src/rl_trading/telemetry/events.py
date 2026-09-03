@@ -1,10 +1,10 @@
-
 from __future__ import annotations
 
 import hashlib
 import json
 import math
 import os
+import queue
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -168,6 +168,16 @@ class TrainingEventRecorder:
             str(os.environ.get("CSCEDRL_CONSOLE_PROGRESS", "1")).strip().lower()
             not in {"0", "false", "no", "off"}
         )
+        self._ingest_queue: queue.Queue[dict[str, Any] | None] | None = None
+        self._ingest_thread: threading.Thread | None = None
+        if self.ingest_url:
+            self._ingest_queue = queue.Queue(maxsize=32)
+            self._ingest_thread = threading.Thread(
+                target=self._ingest_worker,
+                name=f"cscedrl-live-ingest-{self.run_id}",
+                daemon=True,
+            )
+            self._ingest_thread.start()
 
         if self.event_path.exists() and self.event_path.stat().st_size:
             raise FileExistsError(
@@ -226,18 +236,47 @@ class TrainingEventRecorder:
         return event
 
     def _post_best_effort(self, event: dict[str, Any]) -> None:
-        if not self.ingest_url:
+        """Queue live delivery so visualization can never stall training."""
+        if self._ingest_queue is None:
             return
         try:
-            requests.post(
-                self.ingest_url,
-                json=event,
-                timeout=0.25,
-            ).raise_for_status()
-        except requests.RequestException:
-            # The filesystem recording is authoritative; visualization must
-            # never be allowed to interrupt model training.
+            self._ingest_queue.put_nowait(event)
+        except queue.Full:
+            # The JSONL file remains authoritative and the Spring scanner
+            # catches up from disk if the live HTTP path falls behind.
             return
+
+    def _ingest_worker(self) -> None:
+        if self._ingest_queue is None or not self.ingest_url:
+            return
+        session = requests.Session()
+        try:
+            while True:
+                event = self._ingest_queue.get()
+                try:
+                    if event is None:
+                        return
+                    try:
+                        session.post(
+                            self.ingest_url,
+                            json=event,
+                            timeout=0.2,
+                        ).raise_for_status()
+                    except requests.RequestException:
+                        pass
+                finally:
+                    self._ingest_queue.task_done()
+        finally:
+            session.close()
+
+    def _stop_ingest_worker(self) -> None:
+        if self._ingest_queue is None or self._ingest_thread is None:
+            return
+        try:
+            self._ingest_queue.put_nowait(None)
+        except queue.Full:
+            return
+        self._ingest_thread.join(timeout=0.5)
 
     def finalize(self, *, replay_complete: bool = True) -> dict[str, Any]:
         if not self.event_path.exists():
@@ -260,4 +299,5 @@ class TrainingEventRecorder:
             json.dumps(manifest, indent=2),
             encoding="utf_8",
         )
+        self._stop_ingest_worker()
         return manifest

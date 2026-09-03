@@ -1,11 +1,13 @@
-
 from __future__ import annotations
 
 import hashlib
 import json
+import threading
+import time
 
 import pytest
 
+from rl_trading.telemetry import events as event_module
 from rl_trading.telemetry.events import TrainingEventRecorder
 from rl_trading.telemetry.replay import load_replay_events
 
@@ -88,3 +90,43 @@ def test_training_progress_is_visible_without_spamming_every_event(
     assert "PPO seed 7" in output
     assert "step 5,000" in output
     assert "reward100=0.02000" in output
+
+def test_live_visualizer_delivery_never_blocks_training(tmp_path, monkeypatch) -> None:
+    started = threading.Event()
+    release = threading.Event()
+
+    class Response:
+        def raise_for_status(self) -> None:
+            return None
+
+    class SlowSession:
+        def post(self, *args, **kwargs):
+            started.set()
+            release.wait(timeout=1.0)
+            return Response()
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(event_module.requests, "Session", SlowSession)
+    recorder = TrainingEventRecorder(
+        tmp_path,
+        "async-live",
+        ingest_url="http://127.0.0.1:8080/api/ingest",
+    )
+
+    began = time.perf_counter()
+    recorder.record(
+        "training_step",
+        phase="development",
+        algorithm="ppo",
+        seed=7,
+        timestep=250,
+        mean_reward_100=0.01,
+    )
+    elapsed = time.perf_counter() - began
+
+    assert elapsed < 0.1
+    assert started.wait(timeout=0.5)
+    release.set()
+    recorder.finalize()

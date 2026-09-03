@@ -24,29 +24,58 @@ export const latestValue = (events, key) => {
   return null
 }
 
+const finiteValues = (events, key) =>
+  events.map((event) => Number(event?.[key])).filter(Number.isFinite)
+
+const firstOrNull = (values) => (values.length ? values[0] : null)
+const lastOrNull = (values) => (values.length ? values.at(-1) : null)
+const change = (first, latest, lowerIsBetter = false) => {
+  if (!Number.isFinite(first) || !Number.isFinite(latest)) return null
+  return lowerIsBetter ? first - latest : latest - first
+}
+
 export const learningSummary = (events) => {
   const steps = events.filter((event) => event.event_type === 'training_step')
   const validations = events.filter((event) => event.event_type === 'validation_evaluation')
-  const rewards = steps
-    .map((event) => Number(event.latest_reward))
-    .filter(Number.isFinite)
-  const negativeRewards = rewards.filter((value) => value < 0).length
-  const firstSharpe = validations
-    .map((event) => Number(event.sharpe_ratio))
-    .find(Number.isFinite)
-  const finiteSharpes = validations
-    .map((event) => Number(event.sharpe_ratio))
-    .filter(Number.isFinite)
-  const bestSharpe = finiteSharpes.length ? Math.max(...finiteSharpes) : null
+  const rewards = finiteValues(steps, 'latest_reward')
+  const rollingRewards = finiteValues(steps, 'mean_reward_100')
+  const sharpes = finiteValues(validations, 'sharpe_ratio')
+  const returns = finiteValues(validations, 'total_return')
+  const drawdowns = finiteValues(validations, 'maximum_drawdown')
+
+  const firstSharpe = firstOrNull(sharpes)
+  const latestSharpe = lastOrNull(sharpes)
+  const bestSharpe = sharpes.length ? Math.max(...sharpes) : null
+  const firstReturn = firstOrNull(returns)
+  const latestReturn = lastOrNull(returns)
+  const firstDrawdown = firstOrNull(drawdowns)
+  const latestDrawdown = lastOrNull(drawdowns)
+  const bestDrawdown = drawdowns.length ? Math.min(...drawdowns) : null
+  const firstMeanReward = firstOrNull(rollingRewards)
+  const latestMeanReward = lastOrNull(rollingRewards)
+
   return {
-    negativeRewards,
+    negativeRewards: rewards.filter((value) => value < 0).length,
     samples: steps.length,
-    firstSharpe: Number.isFinite(firstSharpe) ? firstSharpe : null,
+    validationCount: validations.length,
+    firstSharpe,
+    latestSharpe,
     bestSharpe,
+    sharpeChange: change(firstSharpe, latestSharpe),
     sharpeImprovement:
       Number.isFinite(firstSharpe) && Number.isFinite(bestSharpe)
         ? bestSharpe - firstSharpe
         : null,
+    firstReturn,
+    latestReturn,
+    returnChange: change(firstReturn, latestReturn),
+    firstDrawdown,
+    latestDrawdown,
+    bestDrawdown,
+    drawdownChange: change(firstDrawdown, latestDrawdown, true),
+    firstMeanReward,
+    latestMeanReward,
+    rewardChange: change(firstMeanReward, latestMeanReward),
   }
 }
 
@@ -63,3 +92,20 @@ export const seriesByContext = (events, key, eventTypes = null) => {
   }
   return [...grouped.entries()].map(([label, data]) => ({ label, data }))
 }
+
+export const changeSeriesByContext = (
+  events,
+  key,
+  eventTypes = null,
+  { lowerIsBetter = false } = {},
+) =>
+  seriesByContext(events, key, eventTypes).map((series) => {
+    const first = series.data[0]?.y
+    return {
+      label: series.label,
+      data: series.data.map((point) => ({
+        x: point.x,
+        y: lowerIsBetter ? first - point.y : point.y - first,
+      })),
+    }
+  })

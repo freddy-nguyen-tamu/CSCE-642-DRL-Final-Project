@@ -93,3 +93,30 @@ def test_frontend_tests_do_not_install_unused_jsdom() -> None:
     assert '"jsdom"' not in package
     assert "environment: 'node'" in vite
 
+def test_visualizer_makes_learning_change_and_run_history_obvious() -> None:
+    project_root = Path(__file__).resolve().parents[1]
+    app = (project_root / "visualizer" / "frontend" / "src" / "App.vue").read_text(
+        encoding="utf_8"
+    )
+    replay = (
+        project_root / "visualizer" / "frontend" / "src" / "replay.js"
+    ).read_text(encoding="utf_8")
+    scanner = (
+        project_root
+        / "visualizer"
+        / "backend"
+        / "src/main/java/edu/tamu/cscedrl/visualizer/ReplayFileScanner.java"
+    ).read_text(encoding="utf_8")
+    config = (project_root / "configs" / "experiment.yaml").read_text(encoding="utf_8")
+    telemetry = (
+        project_root / "src" / "rl_trading" / "telemetry" / "events.py"
+    ).read_text(encoding="utf_8")
+
+    assert "Improvement since this seed started" in app
+    assert "Validation Sharpe improvement" in app
+    assert "Reward trend improvement" in app
+    assert "saved runs" in app
+    assert "changeSeriesByContext" in replay
+    assert "telemetry_freq: 250" in config
+    assert "queue.Queue" in telemetry
+    assert "RandomAccessFile" in scanner

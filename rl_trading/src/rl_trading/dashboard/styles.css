@@ -377,3 +377,62 @@ label > span,
         min-height: 320px;
     }
 }
+
+/* Learning-change summary: keep improvement visible without creating a second design system. */
+.learning-progress-panel {
+    border-width: 2px;
+}
+
+.improvement-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 16px;
+}
+
+.improvement-card {
+    min-width: 0;
+    padding: 14px 0 4px;
+    border-top: 1px solid currentColor;
+}
+
+.improvement-card > span,
+.improvement-card > small {
+    display: block;
+    font-size: 0.82rem;
+}
+
+.improvement-card > span {
+    opacity: 0.72;
+}
+
+.improvement-card > strong {
+    display: block;
+    margin: 8px 0 4px;
+    font-size: clamp(1.05rem, 1.8vw, 1.45rem);
+    overflow-wrap: anywhere;
+}
+
+.trend-positive,
+.trend-negative {
+    font-weight: 700;
+}
+
+.trend-positive::before {
+    content: "↑ ";
+}
+
+.trend-negative::before {
+    content: "↓ ";
+}
+
+.trend-neutral::before {
+    content: "— ";
+}
+
+.run-history-note {
+    margin: 14px 0 0;
+    padding-top: 12px;
+    border-top: 1px solid currentColor;
+    font-size: 0.88rem;
+    opacity: 0.78;
+}

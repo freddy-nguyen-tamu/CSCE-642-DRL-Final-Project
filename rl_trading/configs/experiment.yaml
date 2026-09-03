@@ -14,7 +14,7 @@ validation_eval_freq: 5000
 validation_min_timesteps: 30000
 validation_patience_evals: 8
 validation_min_sharpe_improvement: 0.01
-telemetry_freq: 1000
+telemetry_freq: 250
 cpu_threads: 4
 bootstrap_samples: 2000
 bootstrap_block_size: 20
@@ -33,7 +33,7 @@ profiles:
     validation_min_timesteps: 30000
     validation_patience_evals: 8
     validation_min_sharpe_improvement: 0.01
-    telemetry_freq: 1000
+    telemetry_freq: 250
     cpu_threads: 4
     bootstrap_samples: 2000
   research:
@@ -43,6 +43,6 @@ profiles:
     validation_min_timesteps: 300000
     validation_patience_evals: 20
     validation_min_sharpe_improvement: 0.01
-    telemetry_freq: 5000
+    telemetry_freq: 1000
     cpu_threads: 0
     bootstrap_samples: 5000

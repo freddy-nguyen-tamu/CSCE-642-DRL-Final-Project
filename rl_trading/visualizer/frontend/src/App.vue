@@ -1,4 +1,3 @@
-
 <template>
   <main class="visualizer-shell">
     <section class="hero visualizer-hero">
@@ -6,9 +5,8 @@
         <p class="eyebrow">CSCEDRL reinforcement learning</p>
         <h1>Training Visualizer & Replay</h1>
         <p class="lede">
-          Watch PPO, SAC, and TD3 learn from reward signals, validation mistakes,
-          portfolio outcomes, and repeated seeds. Every displayed frame comes from
-          the append-only replay log and remains replayable after training ends.
+          See whether PPO, SAC, and TD3 are actually improving as training runs.
+          The same recorded frames stay available for replay after training ends.
         </p>
       </div>
       <div class="hero-actions">
@@ -22,11 +20,11 @@
     <section class="panel control-panel">
       <div class="control-grid">
         <label>
-          <span>Experiment run</span>
+          <span>Saved experiment run</span>
           <select v-model="selectedRunId" @change="selectRun(selectedRunId)">
             <option disabled value="">Select a run</option>
-            <option v-for="run in runs" :key="run.runId" :value="run.runId">
-              {{ run.runId }} · {{ run.status || 'unknown' }}
+            <option v-for="(run, index) in runs" :key="run.runId" :value="run.runId">
+              {{ runOptionLabel(run, index) }}
             </option>
           </select>
         </label>
@@ -51,6 +49,53 @@
       <p v-else-if="backendAvailable && !runs.length" class="integration-message">
         Visualizer is ready. Waiting for the first training event.
       </p>
+      <p v-else-if="runs.length > 1" class="run-history-note">
+        {{ runs.length }} saved runs. The newest run is selected first; older or interrupted runs stay here for replay.
+      </p>
+    </section>
+
+    <section class="panel learning-progress-panel">
+      <div class="section-heading split-heading">
+        <div>
+          <p class="eyebrow">Learning change · {{ contextLabel }}</p>
+          <h2>Improvement since this seed started</h2>
+        </div>
+        <span class="status">{{ progressReadiness }}</span>
+      </div>
+      <div class="improvement-grid">
+        <article class="improvement-card">
+          <span>Validation Sharpe</span>
+          <strong>{{ transition(summary.firstSharpe, summary.latestSharpe, 3) }}</strong>
+          <small :class="trendClass(summary.sharpeChange, summary.validationCount)">
+            {{ trendText(summary.sharpeChange, summary.validationCount) }}
+            <template v-if="summary.validationCount > 1"> · {{ signed(summary.sharpeChange, 3) }}</template>
+          </small>
+        </article>
+        <article class="improvement-card">
+          <span>Validation return</span>
+          <strong>{{ percentTransition(summary.firstReturn, summary.latestReturn) }}</strong>
+          <small :class="trendClass(summary.returnChange, summary.validationCount)">
+            {{ trendText(summary.returnChange, summary.validationCount) }}
+            <template v-if="summary.validationCount > 1"> · {{ signedPercentPoints(summary.returnChange) }}</template>
+          </small>
+        </article>
+        <article class="improvement-card">
+          <span>Validation drawdown</span>
+          <strong>{{ percentTransition(summary.firstDrawdown, summary.latestDrawdown) }}</strong>
+          <small :class="trendClass(summary.drawdownChange, summary.validationCount)">
+            {{ trendText(summary.drawdownChange, summary.validationCount) }}
+            <template v-if="summary.validationCount > 1"> · {{ signedPercentPoints(summary.drawdownChange) }} better</template>
+          </small>
+        </article>
+        <article class="improvement-card">
+          <span>Rolling reward</span>
+          <strong>{{ transition(summary.firstMeanReward, summary.latestMeanReward, 5) }}</strong>
+          <small :class="trendClass(summary.rewardChange, summary.samples)">
+            {{ trendText(summary.rewardChange, summary.samples) }}
+            <template v-if="summary.samples > 1"> · {{ signed(summary.rewardChange, 5) }}</template>
+          </small>
+        </article>
+      </div>
     </section>
 
     <section class="metric-grid">
@@ -142,8 +187,20 @@
 
     <section class="chart-grid live-chart-grid">
       <MetricChart
+        title="Validation Sharpe improvement"
+        subtitle="Change from each seed's first validation check; above zero means improvement"
+        :series="sharpeChangeSeries"
+        y-title="Sharpe change from first check"
+      />
+      <MetricChart
+        title="Reward trend improvement"
+        subtitle="Change in the 100-step mean reward from each seed's first recorded frame"
+        :series="rewardChangeSeries"
+        y-title="Reward change from first frame"
+      />
+      <MetricChart
         title="Reward learning curve"
-        subtitle="Sparse telemetry; negative values are adverse reinforcement"
+        subtitle="Rolling 100-step reward; higher or less negative is better"
         :series="rewardSeries"
         y-title="Mean reward (100 observations)"
       />
@@ -264,6 +321,7 @@ import {
 } from './api'
 import {
   appendUniqueEvent,
+  changeSeriesByContext,
   latestValue,
   learningSummary,
   seriesByContext,
@@ -290,11 +348,18 @@ const selectedRun = computed(() =>
 )
 const visibleEvents = computed(() => visibleEventsAt(events.value, frameIndex.value))
 const currentEvent = computed(() => visibleEvents.value.at(-1) || null)
-const summary = computed(() => learningSummary(visibleEvents.value))
-const latestReward = computed(() => latestValue(visibleEvents.value, 'latest_reward'))
-const meanReward = computed(() => latestValue(visibleEvents.value, 'mean_reward_100'))
-const portfolioValue = computed(() => latestValue(visibleEvents.value, 'portfolio_value'))
-const drawdown = computed(() => latestValue(visibleEvents.value, 'drawdown'))
+const focusedEvents = computed(() => {
+  const event = currentEvent.value
+  if (!event?.algorithm || event.seed === null || event.seed === undefined) return visibleEvents.value
+  return visibleEvents.value.filter(
+    (candidate) => candidate.algorithm === event.algorithm && Number(candidate.seed) === Number(event.seed),
+  )
+})
+const summary = computed(() => learningSummary(focusedEvents.value))
+const latestReward = computed(() => latestValue(focusedEvents.value, 'latest_reward'))
+const meanReward = computed(() => latestValue(focusedEvents.value, 'mean_reward_100'))
+const portfolioValue = computed(() => latestValue(focusedEvents.value, 'portfolio_value'))
+const drawdown = computed(() => latestValue(focusedEvents.value, 'drawdown'))
 const finalClaim = computed(
   () => artifacts.value?.finalSummary?.claim || 'Training / replay in progress',
 )
@@ -308,6 +373,12 @@ const prettyCurrentEvent = computed(() =>
   currentEvent.value ? JSON.stringify(currentEvent.value, null, 2) : 'No replay frame selected.',
 )
 
+const sharpeChangeSeries = computed(() =>
+  changeSeriesByContext(visibleEvents.value, 'sharpe_ratio', ['validation_evaluation']),
+)
+const rewardChangeSeries = computed(() =>
+  changeSeriesByContext(visibleEvents.value, 'mean_reward_100', ['training_step']),
+)
 const rewardSeries = computed(() =>
   seriesByContext(visibleEvents.value, 'mean_reward_100', ['training_step']),
 )
@@ -373,6 +444,44 @@ const money = (value) =>
     ? '—'
     : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(Number(value))
 const formatTime = (value) => (value ? new Date(value).toLocaleString() : '—')
+const isFiniteValue = (value) =>
+  value !== null && value !== undefined && Number.isFinite(Number(value))
+const transition = (first, latest, digits = 3) =>
+  isFiniteValue(first) && isFiniteValue(latest)
+    ? `${Number(first).toFixed(digits)} → ${Number(latest).toFixed(digits)}`
+    : 'Waiting for data'
+const percentTransition = (first, latest) =>
+  isFiniteValue(first) && isFiniteValue(latest)
+    ? `${percent(first)} → ${percent(latest)}`
+    : 'Waiting for data'
+const signedPercentPoints = (value) => {
+  if (!isFiniteValue(value)) return '—'
+  const points = Number(value) * 100
+  return `${points >= 0 ? '+' : ''}${points.toFixed(2)} pp`
+}
+const trendText = (value, count) => {
+  if (Number(count) < 2 || !isFiniteValue(value)) return 'Waiting for another observation'
+  if (Number(value) > 1e-12) return 'Improving'
+  if (Number(value) < -1e-12) return 'Worse'
+  return 'Unchanged'
+}
+const trendClass = (value, count) => {
+  if (Number(count) < 2 || !isFiniteValue(value)) return 'trend-neutral'
+  if (Number(value) > 1e-12) return 'trend-positive'
+  if (Number(value) < -1e-12) return 'trend-negative'
+  return 'trend-neutral'
+}
+const progressReadiness = computed(() =>
+  summary.value.validationCount > 1
+    ? `${summary.value.validationCount} validation checks`
+    : summary.value.validationCount === 1
+      ? 'baseline recorded'
+      : 'waiting for validation',
+)
+const runOptionLabel = (run, index) => {
+  const state = run.stale ? 'interrupted' : run.status || 'unknown'
+  return `${index === 0 ? 'NEWEST' : 'HISTORY'} · ${run.runId} · ${state}`
+}
 
 const refreshRuns = async () => {
   try {
