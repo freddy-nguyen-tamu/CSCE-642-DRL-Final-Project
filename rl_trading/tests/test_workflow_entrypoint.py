@@ -77,3 +77,20 @@ def test_existing_run_is_rejected_before_expensive_work() -> None:
     assert body.index("run_id = _ensure_new_run_id(run_id)") < body.index("_start_visualizer()")
     assert body.index("run_id = _ensure_new_run_id(run_id)") < body.index("prepare_data(feed=feed)")
     assert "except FileExistsError as exc" in text
+
+def test_ctrl_c_finalizes_partial_run_and_stops_visualizer() -> None:
+    project_root = Path(__file__).resolve().parents[1]
+    workflow = (project_root / "src" / "rl_trading" / "workflow.py").read_text(encoding="utf_8")
+    runner = (project_root / "src" / "rl_trading" / "experiment" / "runner.py").read_text(encoding="utf_8")
+    stopper = (project_root / "visualizer" / "stop_visualizer.py").read_text(encoding="utf_8")
+    starter = (project_root / "visualizer" / "start_visualizer.py").read_text(encoding="utf_8")
+
+    assert "except KeyboardInterrupt" in workflow
+    assert "_stop_visualizer()" in workflow
+    assert "return 130" in workflow
+    assert '"run_interrupted"' in runner
+    assert '"status": "interrupted"' in runner
+    assert "os.killpg" in stopper
+    assert "SIGKILL" in stopper
+    assert "_terminate_spawned_processes(processes)" in starter
+

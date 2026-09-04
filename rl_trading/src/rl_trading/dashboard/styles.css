@@ -436,3 +436,66 @@ label > span,
     font-size: 0.88rem;
     opacity: 0.78;
 }
+
+/* Live trend judgments use the same compact typography and borders as the dashboard. */
+.trend-positive {
+    color: light-dark(#137333, #7ee2a8);
+}
+
+.trend-negative {
+    color: light-dark(#b42318, #ff8a80);
+}
+
+.trend-neutral {
+    opacity: 0.78;
+}
+
+.trend-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1.35;
+}
+
+.chart-caption-title-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.chart-trend-list {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.metric-trend-panel .table-wrap {
+    margin-top: 12px;
+}
+
+.trend-table th:nth-child(2),
+.trend-table td:nth-child(2) {
+    white-space: nowrap;
+}
+
+.metric-context-note {
+    margin: 14px 0 0;
+}
+
+@media (max-width: 760px) {
+    .chart-caption-title-row {
+        display: block;
+    }
+
+    .chart-trend-list {
+        justify-content: flex-start;
+        margin-top: 8px;
+    }
+}

@@ -120,3 +120,22 @@ def test_visualizer_makes_learning_change_and_run_history_obvious() -> None:
     assert "telemetry_freq: 250" in config
     assert "queue.Queue" in telemetry
     assert "RandomAccessFile" in scanner
+
+def test_visualizer_labels_every_graph_and_recorded_metric_with_trend_state() -> None:
+    project_root = Path(__file__).resolve().parents[1]
+    frontend = project_root / "visualizer" / "frontend" / "src"
+    app = (frontend / "App.vue").read_text(encoding="utf_8")
+    chart = (frontend / "components" / "MetricChart.vue").read_text(encoding="utf_8")
+    replay = (frontend / "replay.js").read_text(encoding="utf_8")
+    styles = (project_root / "src" / "rl_trading" / "dashboard" / "styles.css").read_text(encoding="utf_8")
+
+    assert "Every recorded metric trend" in app
+    assert "Best eligible validation Sharpe" in app
+    assert app.count(':trends="') >= 12
+    assert "metricTrendRows" in replay
+    assert "summarizeTrend" in replay
+    assert "no fixed better direction" in replay
+    assert "trend-badge" in chart
+    assert "light-dark(#137333" in styles
+    assert "light-dark(#b42318" in styles
+

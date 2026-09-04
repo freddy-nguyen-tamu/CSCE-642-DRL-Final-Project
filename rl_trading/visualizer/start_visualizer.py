@@ -221,6 +221,39 @@ def _wait_until_ready(
     )
 
 
+def _terminate_spawned_process(process: subprocess.Popen, *, timeout: float = 4.0) -> None:
+    if process.poll() is not None:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError, OSError):
+        try:
+            process.terminate()
+        except (ProcessLookupError, OSError):
+            return
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            return
+        time.sleep(0.1)
+
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        try:
+            process.kill()
+        except (ProcessLookupError, OSError):
+            pass
+
+
+def _terminate_spawned_processes(processes: dict[str, subprocess.Popen]) -> None:
+    for name, process in reversed(list(processes.items())):
+        if process.poll() is None:
+            _say(f"Stopping {name}...")
+        _terminate_spawned_process(process)
+
+
 def start(results_dir: Path, *, background: bool) -> dict[str, object]:
     _require("java")
     _require("node")
@@ -236,7 +269,7 @@ def start(results_dir: Path, *, background: bool) -> dict[str, object]:
 
     # A previous background visualizer can survive a stopped training run.
     # Restart only PIDs that still look like our own processes so source/config
-    # changes (including H2 schema changes) are picked up deterministically.
+    # changes are picked up deterministically.
     previous = _read_pid_payload()
     for name in ("frontend", "backend"):
         pid = previous.get(name)
@@ -246,85 +279,85 @@ def start(results_dir: Path, *, background: bool) -> dict[str, object]:
     _wait_for_port_closed(8080)
 
     processes: dict[str, subprocess.Popen] = {}
-
-    if _port_open(8080):
-        if not _backend_ready():
-            raise RuntimeError(
-                "Port 8080 is already in use by a service that is not a healthy "
-                "CSCEDRL visualizer backend."
+    try:
+        if _port_open(8080):
+            if not _backend_ready():
+                raise RuntimeError(
+                    "Port 8080 is already in use by a service that is not a healthy "
+                    "CSCEDRL visualizer backend."
+                )
+            _say("Using the existing healthy Spring backend on port 8080.")
+        else:
+            backend_log = LOG_DIR / "backend.log"
+            _say("Starting Spring / Hibernate backend...")
+            processes["backend"] = _spawn(
+                ["bash", "mvnw", "-q", "spring-boot:run"],
+                cwd=BACKEND,
+                env=environment,
+                log_path=backend_log,
             )
-        _say("Using the existing healthy Spring backend on port 8080.")
-    else:
-        backend_log = LOG_DIR / "backend.log"
-        _say("Starting Spring / Hibernate backend...")
-        processes["backend"] = _spawn(
-            ["bash", "mvnw", "-q", "spring-boot:run"],
-            cwd=BACKEND,
-            env=environment,
-            log_path=backend_log,
-        )
-        _wait_until_ready(
-            "Spring backend",
-            _backend_ready,
-            process=processes["backend"],
-            timeout=BACKEND_START_TIMEOUT_SECONDS,
-            log_path=backend_log,
-        )
-
-    # Start Vite only after the API is usable. Previously the browser could
-    # become live first and proxy /api/runs into a half-started backend, which
-    # surfaced as a misleading 500 Internal Server Error.
-    if _port_open(5173):
-        if not _http_ok(FRONTEND_URL):
-            raise RuntimeError(
-                "Port 5173 is already in use but the visualizer frontend is not healthy."
+            _wait_until_ready(
+                "Spring backend",
+                _backend_ready,
+                process=processes["backend"],
+                timeout=BACKEND_START_TIMEOUT_SECONDS,
+                log_path=backend_log,
             )
-        _say("Using the existing healthy Vue frontend on port 5173.")
-    else:
-        frontend_log = LOG_DIR / "frontend.log"
-        _say("Starting Vue visualizer...")
-        processes["frontend"] = _spawn(
-            ["npm", "run", "dev", "--", "--host", "127.0.0.1"],
-            cwd=FRONTEND,
-            env=environment,
-            log_path=frontend_log,
+
+        # Start Vite only after the API is usable.
+        if _port_open(5173):
+            if not _http_ok(FRONTEND_URL):
+                raise RuntimeError(
+                    "Port 5173 is already in use but the visualizer frontend is not healthy."
+                )
+            _say("Using the existing healthy Vue frontend on port 5173.")
+        else:
+            frontend_log = LOG_DIR / "frontend.log"
+            _say("Starting Vue visualizer...")
+            processes["frontend"] = _spawn(
+                ["npm", "run", "dev", "--", "--host", "127.0.0.1"],
+                cwd=FRONTEND,
+                env=environment,
+                log_path=frontend_log,
+            )
+            _wait_until_ready(
+                "Vue frontend",
+                lambda: _http_ok(FRONTEND_URL),
+                process=processes["frontend"],
+                timeout=FRONTEND_START_TIMEOUT_SECONDS,
+                log_path=frontend_log,
+            )
+
+        pid_payload = {name: process.pid for name, process in processes.items()}
+        PID_FILE.write_text(
+            json.dumps(pid_payload, indent=2),
+            encoding="utf_8",
         )
-        _wait_until_ready(
-            "Vue frontend",
-            lambda: _http_ok(FRONTEND_URL),
-            process=processes["frontend"],
-            timeout=FRONTEND_START_TIMEOUT_SECONDS,
-            log_path=frontend_log,
-        )
 
-    pid_payload = {
-        name: process.pid
-        for name, process in processes.items()
-    }
-    PID_FILE.write_text(
-        json.dumps(pid_payload, indent=2),
-        encoding="utf_8",
-    )
+        result = {
+            "started": True,
+            "frontend": "http://localhost:5173",
+            "backend": "http://localhost:8080/api/health",
+            "pids": pid_payload,
+            "logs": str(LOG_DIR),
+        }
+        _say("Visualizer is ready at http://localhost:5173")
+        print(json.dumps(result, indent=2), flush=True)
 
-    result = {
-        "started": True,
-        "frontend": "http://localhost:5173",
-        "backend": "http://localhost:8080/api/health",
-        "pids": pid_payload,
-        "logs": str(LOG_DIR),
-    }
-    _say("Visualizer is ready at http://localhost:5173")
-    print(json.dumps(result, indent=2), flush=True)
-
-    if not background and processes:
-        try:
-            while any(process.poll() is None for process in processes.values()):
-                time.sleep(1.0)
-        except KeyboardInterrupt:
-            for process in processes.values():
-                process.terminate()
-    return result
-
+        if not background and processes:
+            try:
+                while any(process.poll() is None for process in processes.values()):
+                    time.sleep(1.0)
+            except KeyboardInterrupt:
+                _say("Ctrl-C received; stopping visualizer processes...")
+                _terminate_spawned_processes(processes)
+                PID_FILE.unlink(missing_ok=True)
+                raise
+        return result
+    except BaseException:
+        _terminate_spawned_processes(processes)
+        PID_FILE.unlink(missing_ok=True)
+        raise
 
 def main() -> int:
     parser = argparse.ArgumentParser()
@@ -336,6 +369,9 @@ def main() -> int:
     args = parser.parse_args()
     try:
         start(Path(args.results_dir), background=args.background)
+    except KeyboardInterrupt:
+        _say("Interrupted by Ctrl-C; visualizer processes stopped.")
+        return 130
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         _say(f"Startup failed: {exc}")
         return 1
@@ -344,5 +380,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
-

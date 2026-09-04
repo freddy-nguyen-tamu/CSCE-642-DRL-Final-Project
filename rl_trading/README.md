@@ -16,7 +16,7 @@ Put the Alpaca and FRED credentials in `rl_trading/.env` using the names in `.en
 
 Use a new run id for each experiment. Add `--reuse-data` when the processed dataset already exists and passes its manifest checks.
 
-The `laptop` profile is the practical default for my CPU-only machine: three seeds, smaller networks, a 120k-step development cap, earlier validation stopping, smaller replay buffers, and conservative CPU threading. The original heavier setup is still available with `--profile research`.
+The `laptop` profile is the practical default for my CPU-only machine: three seeds, smaller networks, a 120k-step development cap, frequent validation checks, smaller replay buffers, and conservative CPU threading. The original heavier setup is still available with `--profile research`.
 
 ## Data and research safeguards
 
@@ -40,7 +40,7 @@ When the visualizer is available, open:
 http://localhost:5173
 ```
 
-The UI is Vue + Chart.js with a Spring Boot REST/SSE backend. The laptop profile records a frame every 250 training steps, and live delivery runs off the training thread so the visualizer cannot slow the agent. Spring uses Hibernate/JPA with H2 as a replayable cache, with optional MongoDB, Kafka, Azure Blob Storage, and JIRA integrations.
+The UI is Vue + Chart.js with a Spring Boot REST/SSE backend. The laptop profile records a frame every 250 training steps, and live delivery runs off the training thread so the visualizer cannot slow the agent. Every scalar training/validation metric gets a live trend judgment once enough observations exist: green for improving, red for worsening, and gray when the metric has no honest one-way “better” direction. Validation plateaus are recorded as warnings but no longer stop training early. Ctrl-C saves the partial replay and shuts down the Spring/Vue processes cleanly.
 
 ## Tests
 

@@ -193,7 +193,8 @@ class ValidationSharpeCallback(BaseCallback):
         self.best_sharpe = float("-inf")
         self.best_timestep: int | None = None
         self.no_improve_evals = 0
-        self.stopped_for_plateau = False
+        self.plateau_active = False
+        self.plateau_ever_detected = False
 
     def _write_curve(self) -> None:
         pd.DataFrame(self.records).to_csv(
@@ -227,6 +228,7 @@ class ValidationSharpeCallback(BaseCallback):
             self.best_sharpe = sharpe
             self.best_timestep = int(self.num_timesteps)
             self.no_improve_evals = 0
+            self.plateau_active = False
             self.model.save(str(self.output_dir / "best_model"))
         elif eligible:
             self.no_improve_evals += 1
@@ -256,8 +258,17 @@ class ValidationSharpeCallback(BaseCallback):
                 **{key: value for key, value in record.items() if key != "timestep"},
             )
 
-        if eligible and self.no_improve_evals >= self.patience_evals:
-            self.stopped_for_plateau = True
+        if (
+            eligible
+            and self.no_improve_evals >= self.patience_evals
+            and not self.plateau_active
+        ):
+            # A plateau is useful evidence, but it is not a fatal condition.
+            # Continue to the configured training budget so a temporarily worse
+            # policy has a chance to recover; model selection still uses the
+            # best validation checkpoint rather than the final weights.
+            self.plateau_active = True
+            self.plateau_ever_detected = True
             if self.recorder is not None:
                 self.recorder.record(
                     "validation_plateau",
@@ -271,7 +282,7 @@ class ValidationSharpeCallback(BaseCallback):
                         if math.isfinite(self.best_sharpe)
                         else None
                     ),
+                    training_continues=True,
                 )
-            return False
 
         return True

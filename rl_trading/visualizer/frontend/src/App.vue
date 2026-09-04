@@ -84,7 +84,7 @@
           <strong>{{ percentTransition(summary.firstDrawdown, summary.latestDrawdown) }}</strong>
           <small :class="trendClass(summary.drawdownChange, summary.validationCount)">
             {{ trendText(summary.drawdownChange, summary.validationCount) }}
-            <template v-if="summary.validationCount > 1"> · {{ signedPercentPoints(summary.drawdownChange) }} better</template>
+            <template v-if="summary.validationCount > 1"> · {{ qualityPercentPointChange(summary.drawdownChange) }}</template>
           </small>
         </article>
         <article class="improvement-card">
@@ -107,32 +107,44 @@
       <article class="panel metric-card">
         <span>Latest reward</span>
         <strong>{{ formatNumber(latestReward, 5) }}</strong>
-        <small>Immediate reinforcement signal</small>
+        <small :class="statusClass(trainingTrend('latest_reward')?.status)">
+          {{ trainingTrend('latest_reward')?.label || 'Waiting for trend data' }}
+        </small>
       </article>
       <article class="panel metric-card">
         <span>100-step mean reward</span>
         <strong>{{ formatNumber(meanReward, 5) }}</strong>
-        <small>Smoothed learning direction</small>
+        <small :class="statusClass(trainingTrend('mean_reward_100')?.status)">
+          {{ trainingTrend('mean_reward_100')?.label || 'Waiting for trend data' }}
+        </small>
       </article>
       <article class="panel metric-card">
-        <span>Best validation Sharpe</span>
-        <strong>{{ formatNumber(summary.bestSharpe, 3) }}</strong>
-        <small>First-to-best change {{ signed(summary.sharpeImprovement, 3) }}</small>
+        <span>Best eligible validation Sharpe</span>
+        <strong>{{ formatNumber(summary.bestEligibleSharpe, 3) }}</strong>
+        <small :class="statusClass(validationTrend('sharpe_ratio')?.status)">
+          {{ validationTrend('sharpe_ratio')?.label || 'Waiting for validation trend' }} · {{ summary.eligibleValidationCount }} eligible checks
+        </small>
       </article>
       <article class="panel metric-card">
         <span>Negative-reward observations</span>
         <strong>{{ formatInteger(summary.negativeRewards) }}</strong>
-        <small>Recorded mistakes / adverse steps</small>
+        <small :class="statusClass(negativeRewardTrend.status)">
+          Recent negative-step rate · {{ negativeRewardTrend.label }}
+        </small>
       </article>
       <article class="panel metric-card">
         <span>Portfolio value</span>
         <strong>{{ money(portfolioValue) }}</strong>
-        <small>Latest recorded training state</small>
+        <small :class="statusClass(trainingTrend('portfolio_value')?.status)">
+          {{ trainingTrend('portfolio_value')?.label || 'Waiting for trend data' }}
+        </small>
       </article>
       <article class="panel metric-card">
         <span>Drawdown</span>
         <strong>{{ percent(drawdown) }}</strong>
-        <small>Distance from prior portfolio peak</small>
+        <small :class="statusClass(trainingTrend('drawdown')?.status)">
+          {{ trainingTrend('drawdown')?.label || 'Waiting for trend data' }}
+        </small>
       </article>
       <article class="panel metric-card">
         <span>Final claim</span>
@@ -190,70 +202,120 @@
         title="Validation Sharpe improvement"
         subtitle="Change from each seed's first validation check; above zero means improvement"
         :series="sharpeChangeSeries"
+        :trends="sharpeChangeTrends"
         y-title="Sharpe change from first check"
       />
       <MetricChart
         title="Reward trend improvement"
         subtitle="Change in the 100-step mean reward from each seed's first recorded frame"
         :series="rewardChangeSeries"
+        :trends="rewardChangeTrends"
         y-title="Reward change from first frame"
       />
       <MetricChart
         title="Reward learning curve"
         subtitle="Rolling 100-step reward; higher or less negative is better"
         :series="rewardSeries"
+        :trends="rewardTrends"
         y-title="Mean reward (100 observations)"
       />
       <MetricChart
         title="Validation Sharpe"
         subtitle="The selection signal; test data is not used here"
         :series="sharpeSeries"
+        :trends="sharpeTrends"
         y-title="Sharpe ratio"
       />
       <MetricChart
         title="Validation return"
         :series="validationReturnSeries"
+        :trends="validationReturnTrends"
         y-title="Total return"
       />
       <MetricChart
         title="Validation drawdown"
         :series="validationDrawdownSeries"
+        :trends="validationDrawdownTrends"
         y-title="Maximum drawdown"
       />
       <MetricChart
         title="Training portfolio value"
         :series="portfolioSeries"
+        :trends="portfolioTrends"
         y-title="Portfolio value"
       />
       <MetricChart
         title="Training turnover"
         :series="turnoverSeries"
+        :trends="turnoverTrends"
         y-title="Turnover"
       />
       <MetricChart
         title="Target cash allocation"
         subtitle="How strongly the policy chooses to de-risk into cash"
         :series="cashTargetSeries"
+        :trends="cashTargetTrends"
         y-title="Cash weight"
       />
       <MetricChart
         title="Benchmark return encountered"
         subtitle="SPY return at the same environment steps"
         :series="benchmarkReturnSeries"
+        :trends="benchmarkReturnTrends"
         y-title="SPY return"
       />
       <MetricChart
         title="Action dispersion"
         subtitle="Shows whether actions remain diffuse or become more decisive"
         :series="actionStdSeries"
+        :trends="actionStdTrends"
         y-title="Action standard deviation"
       />
       <MetricChart
         title="Optimizer / critic losses"
         subtitle="Available metrics vary by PPO, SAC, and TD3"
         :series="lossSeries"
+        :trends="lossTrends"
         y-title="Loss"
       />
+    </section>
+
+    <section class="panel metric-trend-panel">
+      <div class="section-heading">
+        <h2>Every recorded metric trend</h2>
+        <p>
+          Green means the recent trend is improving and red means it is worsening once enough observations exist.
+          Gray metrics are still tracked, but they have no scientifically defensible one-way “better” direction by themselves.
+        </p>
+      </div>
+      <div class="table-wrap">
+        <table class="trend-table">
+          <thead>
+            <tr>
+              <th>Metric</th>
+              <th>Current</th>
+              <th>Trend</th>
+              <th>Recent evidence</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in metricTrends" :key="`${row.group}-${row.key}`">
+              <td><strong>{{ row.group }} · {{ row.metricLabel }}</strong></td>
+              <td>{{ formatMetricValue(row) }}</td>
+              <td>
+                <span :class="['trend-badge', statusClass(row.status)]">{{ row.label }}</span>
+              </td>
+              <td>{{ trendEvidence(row) }}</td>
+            </tr>
+            <tr v-if="!metricTrends.length">
+              <td colspan="4">Waiting for recorded training or validation metrics.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted metric-context-note">
+        Identifiers, timestamps, booleans, and allocation vectors remain visible in the raw replay frame below, but they are context rather than performance variables and are not falsely labeled good or bad.
+      </p>
     </section>
 
     <section class="panel">
@@ -324,7 +386,10 @@ import {
   changeSeriesByContext,
   latestValue,
   learningSummary,
+  metricTrendRows,
   seriesByContext,
+  summarizeTrend,
+  trendsForSeries,
   visibleEventsAt,
 } from './replay'
 
@@ -356,6 +421,19 @@ const focusedEvents = computed(() => {
   )
 })
 const summary = computed(() => learningSummary(focusedEvents.value))
+const metricTrends = computed(() => metricTrendRows(focusedEvents.value))
+const trendForGroup = (group, key) =>
+  metricTrends.value.find((row) => row.group === group && row.key === key) || null
+const trainingTrend = (key) => trendForGroup('Training', key)
+const validationTrend = (key) => trendForGroup('Validation', key)
+const negativeRewardTrend = computed(() =>
+  summarizeTrend(
+    focusedEvents.value
+      .filter((event) => event.event_type === 'training_step' && Number.isFinite(Number(event.latest_reward)))
+      .map((event) => (Number(event.latest_reward) < 0 ? 1 : 0)),
+    { direction: 'lower', minPoints: 8 },
+  ),
+)
 const latestReward = computed(() => latestValue(focusedEvents.value, 'latest_reward'))
 const meanReward = computed(() => latestValue(focusedEvents.value, 'mean_reward_100'))
 const portfolioValue = computed(() => latestValue(focusedEvents.value, 'portfolio_value'))
@@ -417,10 +495,27 @@ const lossSeries = computed(() => {
   ]
   return keys.flatMap((key) =>
     seriesByContext(visibleEvents.value, key, ['training_step', 'training_finished']).map(
-      (series) => ({ ...series, label: `${series.label} · ${key.replace('train_', '')}` }),
+      (series) => ({
+        ...series,
+        metricKey: key,
+        label: `${series.label} · ${key.replace('train_', '')}`,
+      }),
     ),
   )
 })
+
+const sharpeChangeTrends = computed(() => trendsForSeries(sharpeChangeSeries.value, { direction: 'higher', minPoints: 3 }))
+const rewardChangeTrends = computed(() => trendsForSeries(rewardChangeSeries.value, { direction: 'higher', minPoints: 8 }))
+const rewardTrends = computed(() => trendsForSeries(rewardSeries.value))
+const sharpeTrends = computed(() => trendsForSeries(sharpeSeries.value))
+const validationReturnTrends = computed(() => trendsForSeries(validationReturnSeries.value))
+const validationDrawdownTrends = computed(() => trendsForSeries(validationDrawdownSeries.value))
+const portfolioTrends = computed(() => trendsForSeries(portfolioSeries.value))
+const turnoverTrends = computed(() => trendsForSeries(turnoverSeries.value))
+const cashTargetTrends = computed(() => trendsForSeries(cashTargetSeries.value))
+const benchmarkReturnTrends = computed(() => trendsForSeries(benchmarkReturnSeries.value))
+const actionStdTrends = computed(() => trendsForSeries(actionStdSeries.value))
+const lossTrends = computed(() => trendsForSeries(lossSeries.value))
 
 const formatInteger = (value) =>
   value === null || value === undefined || Number.isNaN(Number(value))
@@ -459,6 +554,33 @@ const signedPercentPoints = (value) => {
   const points = Number(value) * 100
   return `${points >= 0 ? '+' : ''}${points.toFixed(2)} pp`
 }
+const qualityPercentPointChange = (value) => {
+  if (!isFiniteValue(value)) return '—'
+  const magnitude = Math.abs(Number(value) * 100).toFixed(2)
+  if (Number(value) > 1e-12) return `${magnitude} pp better`
+  if (Number(value) < -1e-12) return `${magnitude} pp worse`
+  return 'unchanged'
+}
+const statusClass = (status) => {
+  if (status === 'improving') return 'trend-positive'
+  if (status === 'worsening') return 'trend-negative'
+  return 'trend-neutral'
+}
+const formatMetricValue = (row) => {
+  if (!row || !isFiniteValue(row.current)) return '—'
+  if (['portfolio_value', 'cash', 'transaction_cost'].includes(row.key)) return money(row.current)
+  if (['total_return', 'maximum_drawdown', 'drawdown', 'target_cash_weight', 'benchmark_return', 'train_clip_fraction'].includes(row.key)) return percent(row.current)
+  return formatNumber(row.current, Math.abs(Number(row.current)) < 0.01 ? 5 : 3)
+}
+const trendEvidence = (row) => {
+  if (!row) return 'Waiting for data'
+  if (row.status === 'waiting') return row.label
+  if (row.status === 'context') return `${row.metricLabel} has no fixed better direction; ${row.points} recent points recorded`
+  if (!isFiniteValue(row.firstMean) || !isFiniteValue(row.lastMean)) return `${row.points} recent points recorded`
+  const before = formatNumber(row.firstMean, 5)
+  const after = formatNumber(row.lastMean, 5)
+  return `Recent-window average ${before} → ${after} across ${row.points} points`
+}
 const trendText = (value, count) => {
   if (Number(count) < 2 || !isFiniteValue(value)) return 'Waiting for another observation'
   if (Number(value) > 1e-12) return 'Improving'
@@ -473,7 +595,7 @@ const trendClass = (value, count) => {
 }
 const progressReadiness = computed(() =>
   summary.value.validationCount > 1
-    ? `${summary.value.validationCount} validation checks`
+    ? `${summary.value.validationCount} validation checks · ${summary.value.eligibleValidationCount} selection-eligible`
     : summary.value.validationCount === 1
       ? 'baseline recorded'
       : 'waiting for validation',

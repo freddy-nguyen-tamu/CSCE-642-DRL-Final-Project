@@ -57,6 +57,27 @@ def _clean_payload(value: Any) -> Any:
     return str(value)
 
 
+_RESERVED_EVENT_KEYS = {
+    "schema_version",
+    "sequence",
+    "occurred_at_utc",
+    "run_id",
+    "event_type",
+    "phase",
+    "algorithm",
+    "seed",
+    "timestep",
+}
+
+
+def _clean_event_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: _clean_payload(value)
+        for key, value in payload.items()
+        if key not in _RESERVED_EVENT_KEYS
+    }
+
+
 def _format_console_number(value: Any, *, digits: int = 5) -> str:
     try:
         number = float(value)
@@ -113,7 +134,7 @@ def _format_console_event(event: dict[str, Any]) -> str | None:
         "training_started": "training started",
         "training_finished": "training finished",
         "development_run_finished": "development run finished",
-        "validation_plateau": "validation plateau reached; early stopping",
+        "validation_plateau": "validation plateau observed; training continues",
         "selection_frozen": "validation selection frozen",
         "frozen_test_opened": "frozen test opened",
         "refit_run_started": "final refit started",
@@ -122,6 +143,7 @@ def _format_console_event(event: dict[str, Any]) -> str | None:
         "outperformance_verdict": "outperformance verdict calculated",
         "run_complete": "experiment complete",
         "run_failed": "experiment failed",
+        "run_interrupted": "experiment interrupted by user",
     }
     label = labels.get(event_type)
     if label is None:
@@ -210,7 +232,7 @@ class TrainingEventRecorder:
                 "algorithm": algorithm,
                 "seed": int(seed) if seed is not None else None,
                 "timestep": int(timestep) if timestep is not None else None,
-                **_clean_payload(payload),
+                **_clean_event_payload(payload),
             }
             encoded = json.dumps(
                 event,

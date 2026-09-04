@@ -130,3 +130,18 @@ def test_live_visualizer_delivery_never_blocks_training(tmp_path, monkeypatch) -
     assert started.wait(timeout=0.5)
     release.set()
     recorder.finalize()
+
+def test_reserved_event_context_cannot_be_overwritten_by_payload() -> None:
+    cleaned = event_module._clean_event_payload(
+        {
+            "seed": 999,
+            "run_id": "wrong-run",
+            "event_type": "wrong-event",
+            "phase": "wrong-phase",
+            "timestep": 999999,
+            "latest_reward": 0.25,
+        }
+    )
+
+    assert cleaned == {"latest_reward": 0.25}
+

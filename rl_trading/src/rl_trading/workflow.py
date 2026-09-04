@@ -232,6 +232,27 @@ def _start_visualizer() -> dict[str, Any]:
     }
 
 
+
+def _stop_visualizer() -> None:
+    """Stop only visualizer processes recorded by this project."""
+    stopper = PROJECT_ROOT / "visualizer" / "stop_visualizer.py"
+    if not stopper.exists():
+        return
+    _progress("Stopping the Spring/Vue visualizer...")
+    try:
+        result = subprocess.run(
+            [sys.executable, str(stopper)],
+            cwd=PROJECT_ROOT,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return
+    if result.returncode == 0:
+        _progress("Visualizer stopped.")
+
+
 def run_workflow(
     *,
     run_id: str,
@@ -274,51 +295,57 @@ def run_workflow(
         if visualizer_status.get("logs"):
             _progress(f"Visualizer logs: {visualizer_status['logs']}")
 
-    if reuse_data:
-        _progress("Validating the existing raw and processed dataset...")
-        preflight = validate_reusable_data()
-        _progress("Reusable dataset passed manifest and sanity checks.")
-    else:
-        preflight = prepare_data(feed=feed)
+    stop_visualizer_on_exit = bool(visualizer_status.get("started"))
+    try:
+        if reuse_data:
+            _progress("Validating the existing raw and processed dataset...")
+            preflight = validate_reusable_data()
+            _progress("Reusable dataset passed manifest and sanity checks.")
+        else:
+            preflight = prepare_data(feed=feed)
 
-    preflight_path = _write_report(
-        f"{run_id}_preflight.json",
-        {
+        preflight_path = _write_report(
+            f"{run_id}_preflight.json",
+            {
+                "run_id": run_id,
+                "started_at_utc": started,
+                **preflight,
+            },
+        )
+        _progress(f"Preflight report saved to {preflight_path}.")
+
+        _progress(
+            "Starting PPO, SAC, and TD3 development training. "
+            "Progress lines below are also written to the replay log."
+        )
+        verdict = run_full_experiment(
+            run_id,
+            profile_name=profile,
+        )
+        _progress("Training and frozen-test evaluation finished.")
+        run_dir = RESULTS_DIR / "experiments" / run_id
+        final_sanity = sanity_check_run(run_dir)
+        final_path = _write_report(
+            f"{run_id}_final.json",
+            final_sanity,
+        )
+
+        output = {
             "run_id": run_id,
-            "started_at_utc": started,
-            **preflight,
-        },
-    )
-    _progress(f"Preflight report saved to {preflight_path}.")
-
-    _progress(
-        "Starting PPO, SAC, and TD3 development training. "
-        "Progress lines below are also written to the replay log."
-    )
-    verdict = run_full_experiment(
-        run_id,
-        profile_name=profile,
-    )
-    _progress("Training and frozen-test evaluation finished.")
-    run_dir = RESULTS_DIR / "experiments" / run_id
-    final_sanity = sanity_check_run(run_dir)
-    final_path = _write_report(
-        f"{run_id}_final.json",
-        final_sanity,
-    )
-
-    output = {
-        "run_id": run_id,
-        "profile": profile,
-        "preflight_report": str(preflight_path),
-        "final_sanity_report": str(final_path),
-        "visualizer": visualizer_status,
-        "dashboard": str(run_dir / "dashboard" / "index.html"),
-        "replay": str(run_dir / "replay" / "events.jsonl"),
-        "verdict": verdict,
-    }
-    print(json.dumps(output, indent=2, default=str))
-    return output
+            "profile": profile,
+            "preflight_report": str(preflight_path),
+            "final_sanity_report": str(final_path),
+            "visualizer": visualizer_status,
+            "dashboard": str(run_dir / "dashboard" / "index.html"),
+            "replay": str(run_dir / "replay" / "events.jsonl"),
+            "verdict": verdict,
+        }
+        print(json.dumps(output, indent=2, default=str))
+        return output
+    except BaseException:
+        if stop_visualizer_on_exit:
+            _stop_visualizer()
+        raise
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -355,4 +382,7 @@ def main(argv: list[str] | None = None) -> int:
     except FileExistsError as exc:
         _progress(f"Cannot start run: {exc}")
         return 2
+    except KeyboardInterrupt:
+        _progress("Interrupted by Ctrl-C. Replay state saved and visualizer shut down.")
+        return 130
     return 0

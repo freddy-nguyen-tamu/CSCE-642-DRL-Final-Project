@@ -1,7 +1,19 @@
 <template>
   <figure class="panel live-chart">
     <figcaption>
-      <strong>{{ title }}</strong>
+      <div class="chart-caption-title-row">
+        <strong>{{ title }}</strong>
+        <div v-if="trends.length" class="chart-trend-list">
+          <span
+            v-for="trend in trends"
+            :key="`${trend.seriesLabel}-${trend.metricKey || title}`"
+            :class="['trend-badge', trendClass(trend.status)]"
+            :title="trend.seriesLabel"
+          >
+            {{ trend.seriesLabel }} · {{ trend.label }}
+          </span>
+        </div>
+      </div>
       <span v-if="subtitle" class="muted">{{ subtitle }}</span>
     </figcaption>
     <div class="chart-canvas-wrap">
@@ -18,8 +30,15 @@ const props = defineProps({
   title: { type: String, required: true },
   subtitle: { type: String, default: '' },
   series: { type: Array, default: () => [] },
+  trends: { type: Array, default: () => [] },
   yTitle: { type: String, default: '' },
 })
+
+const trendClass = (status) => {
+  if (status === 'improving') return 'trend-positive'
+  if (status === 'worsening') return 'trend-negative'
+  return 'trend-neutral'
+}
 
 const canvas = ref(null)
 let chart = null

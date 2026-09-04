@@ -49,7 +49,7 @@ def train_with_validation(
     algorithm: str = "agent",
     telemetry_freq: int = 1000,
 ) -> dict[str, object]:
-    """Train with deterministic validation and plateau-based stopping."""
+    """Train with deterministic validation and plateau diagnostics."""
     if max_timesteps < 1:
         raise ValueError("max_timesteps must be positive")
     if min_timesteps > max_timesteps:
@@ -117,9 +117,12 @@ def train_with_validation(
         ),
         "stopped_at": model_timesteps,
         "stop_reason": (
-            "validation_plateau"
-            if validation_callback.stopped_for_plateau
-            else "max_training_budget"
+            "max_training_budget"
+            if model_timesteps >= int(max_timesteps)
+            else "external_stop"
+        ),
+        "validation_plateau_observed": bool(
+            validation_callback.plateau_ever_detected
         ),
         "validation_evaluations": int(
             len(validation_callback.records)

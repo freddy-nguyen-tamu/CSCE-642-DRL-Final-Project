@@ -233,13 +233,24 @@ def run_full_experiment(
                 validation_curves[f"{algorithm.upper()} seed {seed}"] = pd.read_csv(
                     output_dir / "validation_curve.csv"
                 )
+                # metadata already contains seed. Build one merged payload before
+                # calling record() so Python never receives the same keyword twice.
+                finished_fields = {
+                    "phase": "development",
+                    "algorithm": algorithm,
+                    "seed": int(seed),
+                    "timestep": int(metadata["stopped_at"]),
+                }
+                finished_fields.update(
+                    {
+                        key: value
+                        for key, value in metadata.items()
+                        if key not in finished_fields
+                    }
+                )
                 recorder.record(
                     "development_run_finished",
-                    phase="development",
-                    algorithm=algorithm,
-                    seed=int(seed),
-                    timestep=int(metadata["stopped_at"]),
-                    **metadata,
+                    **finished_fields,
                 )
 
         development_frame = pd.DataFrame(development_rows)
@@ -510,14 +521,46 @@ def run_full_experiment(
         write_json(run_dir / "run_manifest.json", manifest)
         return verdict
 
-    except Exception as exc:
-        recorder.record(
-            "run_failed",
-            phase=str(manifest.get("status", "unknown")),
-            error_type=type(exc).__name__,
-            error_message=str(exc),
+    except KeyboardInterrupt:
+        # Ctrl-C is an intentional interruption, not a failed experiment. Preserve
+        # the replay and manifest so the partial run remains inspectable.
+        try:
+            recorder.record(
+                "run_interrupted",
+                phase=str(manifest.get("status", "unknown")),
+                reason="keyboard_interrupt",
+            )
+        except Exception:
+            pass
+        try:
+            recorder.finalize(replay_complete=False)
+        except Exception:
+            pass
+        manifest.update(
+            {
+                "status": "interrupted",
+                "interrupted_at_utc": datetime.now(timezone.utc).isoformat(),
+                "interrupt_reason": "keyboard_interrupt",
+                "replay_complete": False,
+            }
         )
-        recorder.finalize(replay_complete=False)
+        write_json(run_dir / "run_manifest.json", manifest)
+        raise
+
+    except Exception as exc:
+        try:
+            recorder.record(
+                "run_failed",
+                phase=str(manifest.get("status", "unknown")),
+                error_type=type(exc).__name__,
+                error_message=str(exc),
+            )
+        except Exception:
+            pass
+        try:
+            recorder.finalize(replay_complete=False)
+        except Exception:
+            pass
         manifest.update(
             {
                 "status": "failed",
