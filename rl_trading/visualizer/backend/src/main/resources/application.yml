@@ -18,6 +18,7 @@ spring:
 
 visualizer:
   results-dir: ${RL_RESULTS_DIR:../../results/experiments}
+  read-only: ${VISUALIZER_READ_ONLY:false}
   scan-ms: ${VISUALIZER_SCAN_MS:1000}
   kafka-enabled: ${VISUALIZER_KAFKA_ENABLED:false}
   kafka-topic: ${VISUALIZER_KAFKA_TOPIC:cscedrl.training.events}
