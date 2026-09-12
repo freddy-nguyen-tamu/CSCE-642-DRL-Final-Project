@@ -408,6 +408,12 @@ let stream = null
 let timer = null
 let runRefreshTimer = null
 
+// Local development keeps live SSE and run polling.
+// Production is replay-only so Cloud Run can scale to zero.
+const liveMode =
+  import.meta.env.DEV
+  || import.meta.env.VITE_LIVE_MODE === 'true'
+
 const selectedRun = computed(() =>
   runs.value.find((run) => run.runId === selectedRunId.value) || null,
 )
@@ -640,21 +646,25 @@ const selectRun = async (runId) => {
     events.value = replay
     artifacts.value = runArtifacts
     frameIndex.value = Math.max(events.value.length - 1, 0)
-    const after = events.value.at(-1)?.sequence || 0
-    stream = openEventStream(
-      runId,
-      after,
-      (event) => {
-        const wasLatest = frameIndex.value >= events.value.length - 1
-        events.value = appendUniqueEvent(events.value, event)
-        if (wasLatest && !isPlaying.value) frameIndex.value = events.value.length - 1
-        liveConnected.value = true
-      },
-      () => {
-        liveConnected.value = false
-      },
-    )
-    liveConnected.value = true
+    if (liveMode) {
+      const after = events.value.at(-1)?.sequence || 0
+      stream = openEventStream(
+        runId,
+        after,
+        (event) => {
+          const wasLatest = frameIndex.value >= events.value.length - 1
+          events.value = appendUniqueEvent(events.value, event)
+          if (wasLatest && !isPlaying.value) {
+            frameIndex.value = events.value.length - 1
+          }
+          liveConnected.value = true
+        },
+        () => {
+          liveConnected.value = false
+        },
+      )
+      liveConnected.value = true
+    }
   } catch (error) {
     errorMessage.value = String(error.message || error)
   }
@@ -713,7 +723,10 @@ const jiraSelectedRun = async () => {
 
 onMounted(async () => {
   await refreshRuns()
-  runRefreshTimer = setInterval(refreshRuns, 3000)
+
+  if (liveMode) {
+    runRefreshTimer = setInterval(refreshRuns, 3000)
+  }
 })
 onBeforeUnmount(() => {
   closeStream()
