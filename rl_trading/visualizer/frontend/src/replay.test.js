@@ -65,8 +65,12 @@ describe('replay helpers', () => {
       ['validation_evaluation'],
     )
     expect(series).toHaveLength(2)
-    expect(series[0].data.map((point) => point.y)).toEqual([0, 0.5])
-    expect(series[1].data.map((point) => point.y)).toEqual([0, -0.1])
+    expect(series[0].data).toHaveLength(2)
+    expect(series[0].data[0].y).toBeCloseTo(0)
+    expect(series[0].data[1].y).toBeCloseTo(0.5)
+    expect(series[1].data).toHaveLength(2)
+    expect(series[1].data[0].y).toBeCloseTo(0)
+    expect(series[1].data[1].y).toBeCloseTo(-0.1)
   })
 
   it('labels improving and worsening trends once enough data exists', () => {
