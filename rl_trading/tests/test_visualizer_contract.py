@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -19,7 +18,7 @@ def test_vue_visualizer_reuses_the_single_shared_stylesheet() -> None:
     assert "<style" not in app.lower()
 
 
-def test_visualizer_stack_contains_requested_integration_layers() -> None:
+def test_visualizer_stack_preserves_local_integrations_and_removes_unused_cloud_services() -> None:
     backend = PROJECT_ROOT / "visualizer" / "backend"
     pom = (backend / "pom.xml").read_text(encoding="utf_8")
     controller = (
@@ -35,13 +34,19 @@ def test_visualizer_stack_contains_requested_integration_layers() -> None:
         "spring-boot-starter-data-jpa",
         "spring-kafka",
         "mongodb-driver-sync",
-        "azure-storage-blob",
         "commons-csv",
     ]:
         assert dependency in pom
     assert "/stream" in controller
-    assert "/archive" in controller
-    assert "/jira" in controller
+    assert "/archive" not in controller
+    assert "/jira" not in controller
+    assert "azure-storage-blob" not in pom
+    assert "AzureArchiveService" not in controller
+    assert "JiraIntegrationService" not in controller
+    assert "azure-delivery" not in workflow
+    assert "cloudflare-api-tests" in workflow
+    assert (REPOSITORY_ROOT / "cloudflare/src/worker.js").exists()
+    assert (REPOSITORY_ROOT / "wrangler.jsonc").exists()
     assert "python-tests" in workflow
     assert "vue-tests" in workflow
     assert "spring-tests" in workflow
@@ -70,7 +75,7 @@ def test_visualizer_startup_waits_for_backend_before_frontend() -> None:
     )
     assert "jdbc:h2:mem:cscedrl_visualizer" in application
     assert "backendAvailable" in app
-    assert "Waiting for the first training event" in app
+    assert "No published runs yet" in app
 
 def test_optional_mongodb_does_not_autoconfigure_or_mix_driver_versions() -> None:
     backend = PROJECT_ROOT / "visualizer" / "backend"
@@ -138,4 +143,3 @@ def test_visualizer_labels_every_graph_and_recorded_metric_with_trend_state() ->
     assert "trend-badge" in chart
     assert "light-dark(#137333" in styles
     assert "light-dark(#b42318" in styles
-

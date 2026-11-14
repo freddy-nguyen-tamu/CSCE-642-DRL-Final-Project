@@ -1,0 +1,7 @@
+# Root Cloudflare Workers tooling and locally stored secrets.
+node_modules/
+.dev.vars*
+.env
+.env.*
+.npm/
+.wrangler/

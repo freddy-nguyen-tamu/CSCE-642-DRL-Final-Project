@@ -1,0 +1,12 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "csce-642-drl-final-project",
+  "main": "./cloudflare/src/worker.js",
+  "compatibility_date": "2026-11-13",
+  "assets": {
+    "directory": "./rl_trading/visualizer/frontend/dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"],
+    "not_found_handling": "single-page-application"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "cscedrl-cloudflare-api",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test cloudflare/src/*.test.js",
+    "build": "npm --prefix rl_trading/visualizer/frontend run build",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "mongodb": "^6.15.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.162.0"
+  }
+}

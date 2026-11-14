@@ -11,10 +11,24 @@
       </div>
       <div class="hero-actions">
         <span :class="['status', backendAvailable ? 'status-supported' : '']">
-          {{ liveConnected ? 'LIVE' : backendAvailable ? 'READY / REPLAY' : 'CONNECTING' }}
+          {{ liveConnected ? 'LIVE' : backendAvailable ? 'READY / REPLAY' : liveMode ? 'CONNECTING' : 'ACCESS REQUIRED' }}
         </span>
         <button type="button" @click="refreshRuns">Refresh runs</button>
       </div>
+    </section>
+
+    <section v-if="!liveMode && !backendAvailable" class="panel access-panel">
+      <div class="section-heading">
+        <h2>Shared MongoDB replays</h2>
+        <p>Enter the team's replay access key. The key stays in this browser tab and is not saved.</p>
+      </div>
+      <form class="access-controls" @submit.prevent="unlockRuns">
+        <label>
+          <span>Replay access key</span>
+          <input v-model="viewerKey" type="password" autocomplete="off" placeholder="Shared access key" required />
+        </label>
+        <button type="submit" :disabled="!viewerKey.trim()">Unlock and refresh runs</button>
+      </form>
     </section>
 
     <section class="panel control-panel">
@@ -22,7 +36,7 @@
         <label>
           <span>Saved experiment run</span>
           <select v-model="selectedRunId" @change="selectRun(selectedRunId)">
-            <option disabled value="">Select a run</option>
+            <option value="">Select a run</option>
             <option v-for="(run, index) in runs" :key="run.runId" :value="run.runId">
               {{ runOptionLabel(run, index) }}
             </option>
@@ -47,10 +61,10 @@
       </div>
       <p v-if="errorMessage" class="error-message">{{ errorMessage }}</p>
       <p v-else-if="backendAvailable && !runs.length" class="integration-message">
-        Visualizer is ready. Waiting for the first training event.
+        No published runs yet. Each researcher can publish their recorded experiments to MongoDB Atlas.
       </p>
-      <p v-else-if="runs.length > 1" class="run-history-note">
-        {{ runs.length }} saved runs. The newest run is selected first; older or interrupted runs stay here for replay.
+      <p v-else-if="backendAvailable && !selectedRunId && runs.length" class="run-history-note">
+        {{ runs.length }} saved runs. Choose an experiment to inspect; nothing is selected automatically.
       </p>
     </section>
 
@@ -322,42 +336,28 @@
       <div class="section-heading split-heading">
         <div>
           <h2>Evidence and integration</h2>
-          <p>
-            The final claim remains separate from development learning. Optional
-            integrations can archive the replay to Azure or create a JIRA task.
-          </p>
+          <p>Training data remains local until a collaborator explicitly publishes a replay to MongoDB Atlas.</p>
         </div>
         <div class="replay-actions">
-          <button type="button" :disabled="!selectedRunId" @click="archiveSelectedRun">
-            Archive replay to Azure
+          <button type="button" :disabled="!events.length" @click="exportSelectedRun">
+            Export replay CSV
           </button>
-          <button type="button" :disabled="!selectedRunId" @click="jiraSelectedRun">
-            Create JIRA task
-          </button>
-          <a v-if="selectedRunId" class="button-link" :href="`/api/runs/${encodeURIComponent(selectedRunId)}/events.csv`">
-            Export CSV
-          </a>
         </div>
       </div>
       <div class="integration-grid">
         <article>
-          <strong>SQL / Hibernate</strong>
-          <p>Spring Data JPA indexes run and event metadata in H2 for responsive queries.</p>
+          <strong>MongoDB Atlas</strong>
+          <p>Shared, versioned experiment replays. Two researchers publish separately and choose a run on each visit.</p>
         </article>
         <article>
-          <strong>NoSQL</strong>
-          <p>MongoDB mirroring is enabled only when a MongoDB URI is configured.</p>
+          <strong>Cloudflare Workers</strong>
+          <p>A read-only API serves saved metrics without exposing database credentials or running a Java server online.</p>
         </article>
         <article>
-          <strong>Apache Kafka</strong>
-          <p>New telemetry can be published to a Kafka topic without coupling the trainer to Kafka.</p>
-        </article>
-        <article>
-          <strong>Microsoft Azure</strong>
-          <p>Completed replay and evidence files can be archived to Azure Blob Storage.</p>
+          <strong>Local Python + Spring Boot</strong>
+          <p>RL training and optional live visualization continue on each researcher's own machine.</p>
         </article>
       </div>
-      <p v-if="integrationMessage" class="integration-message">{{ integrationMessage }}</p>
     </section>
 
     <section class="panel event-panel">
@@ -374,8 +374,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import MetricChart from './components/MetricChart.vue'
 import {
-  archiveRun,
-  createJiraIssue,
+  downloadReplayCsv,
+  setReplayAccessKey,
   getArtifacts,
   getReplay,
   listRuns,
@@ -403,13 +403,13 @@ const playbackSpeed = ref(5)
 const liveConnected = ref(false)
 const backendAvailable = ref(false)
 const errorMessage = ref('')
-const integrationMessage = ref('')
+const viewerKey = ref('')
 let stream = null
 let timer = null
 let runRefreshTimer = null
 
 // Local development keeps live SSE and run polling.
-// Production is replay-only so Cloud Run can scale to zero.
+// Cloudflare production is replay-only, backed by MongoDB Atlas.
 const liveMode =
   import.meta.env.DEV
   || import.meta.env.VITE_LIVE_MODE === 'true'
@@ -616,13 +616,23 @@ const refreshRuns = async () => {
     runs.value = await listRuns()
     backendAvailable.value = true
     errorMessage.value = ''
-    if (!selectedRunId.value && runs.value.length) {
-      await selectRun(runs.value[0].runId)
+    if (selectedRunId.value && !runs.value.some((run) => run.runId === selectedRunId.value)) {
+      closeStream()
+      pauseReplay()
+      selectedRunId.value = ''
+      events.value = []
+      artifacts.value = null
+      frameIndex.value = -1
     }
   } catch (error) {
     backendAvailable.value = false
     errorMessage.value = String(error.message || error)
   }
+}
+
+const unlockRuns = async () => {
+  setReplayAccessKey(viewerKey.value)
+  await refreshRuns()
 }
 
 const closeStream = () => {
@@ -632,11 +642,21 @@ const closeStream = () => {
 }
 
 const selectRun = async (runId) => {
-  if (!runId) return
+  if (!runId) {
+    closeStream()
+    pauseReplay()
+    events.value = []
+    artifacts.value = null
+    frameIndex.value = -1
+    return
+  }
   closeStream()
   pauseReplay()
   errorMessage.value = ''
   selectedRunId.value = runId
+  events.value = []
+  artifacts.value = null
+  frameIndex.value = -1
   try {
     const [replay, runArtifacts] = await Promise.all([
       getReplay(runId),
@@ -706,25 +726,11 @@ watch(playbackSpeed, () => {
   }
 })
 
-const archiveSelectedRun = async () => {
-  try {
-    integrationMessage.value = JSON.stringify(await archiveRun(selectedRunId.value))
-  } catch (error) {
-    integrationMessage.value = String(error.message || error)
-  }
-}
-const jiraSelectedRun = async () => {
-  try {
-    integrationMessage.value = JSON.stringify(await createJiraIssue(selectedRunId.value))
-  } catch (error) {
-    integrationMessage.value = String(error.message || error)
-  }
-}
+const exportSelectedRun = () => downloadReplayCsv(selectedRunId.value, events.value)
 
 onMounted(async () => {
-  await refreshRuns()
-
   if (liveMode) {
+    await refreshRuns()
     runRefreshTimer = setInterval(refreshRuns, 3000)
   }
 })

@@ -47,3 +47,13 @@ The UI is Vue + Chart.js with a Spring Boot REST/SSE backend. The laptop profile
 `run_rl.py` runs the Python correctness gate before a real experiment. The suite includes deterministic data/environment tests and tiny real Stable Baselines3 PPO/SAC/TD3 smoke runs.
 
 Passing tests means the pipeline works. It does not mean the strategy is profitable; the frozen historical evaluation decides that.
+
+## Sharing published replays (MongoDB Atlas + Cloudflare)
+
+The training script still records runs locally and does not require MongoDB. For the two-person collaboration workflow, put each person's `CSCEDRL_MONGODB_URI` writer connection string in their local, git-ignored `rl_trading/.env`, install `pymongo>=4.10,<5`, then publish finished or interrupted JSONL histories with:
+
+```bash
+python rl_trading/scripts/publish_replays_mongodb.py --owner researcher-a --all
+```
+
+Use a different `--owner` for each collaborator (e.g. `researcher-b`). The publisher verifies replay checksums, writes bounded, idempotent MongoDB documents, and publishes a run only after its chunks are verified. Cloudflare uses its own read-only MongoDB user and `REPLAY_ACCESS_KEY` Worker secret to serve saved replays. Visitors enter the shared viewing key, then explicitly select a run; no run is automatically selected on reload. See `rl_trading/visualizer/README.md` for Cloudflare connected-build commands and security notes.

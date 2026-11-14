@@ -10,7 +10,7 @@ Acceptance criteria:
 
 - `laptop` is the default experiment profile.
 - The laptop profile uses three seeds, smaller neural networks, smaller replay buffers, and a 120,000-step maximum per development run.
-- Validation can stop a run after a plateau but cannot stop before the configured minimum training budget.
+- Validation plateaus are recorded as warnings; training continues up to its configured budget.
 - A separate `research` profile preserves the larger five-seed / one-million-step experiment for stronger hardware.
 
 ## Story 2 — immutable learning replay
@@ -34,6 +34,7 @@ Acceptance criteria:
 - The replay timeline supports play, pause, speed control, and arbitrary scrubbing.
 - Live data is delivered from Spring REST/SSE endpoints.
 - The website does not alter model training or the frozen-test protocol.
+- Local Spring Boot supports live REST/SSE, while the hosted Cloudflare site offers manual selection of finished or interrupted replays without live ingestion.
 
 ## Story 4 — integration architecture
 
@@ -44,13 +45,13 @@ Acceptance criteria:
 - Hibernate/JPA persists indexed metadata in an H2 SQL database.
 - MongoDB can mirror events as NoSQL documents when configured.
 - Apache Kafka can publish events when configured.
-- Microsoft Azure Blob Storage can archive replay artifacts when configured.
-- JIRA REST integration can create an experiment follow-up issue when configured.
+- Each collaborator can publish recorded replay telemetry and summary manifests to shared MongoDB Atlas using an explicit local command; no cloud connection is required for training.
+- Cloudflare Workers provides an access-key-protected, read-only API for the published replays. The browser requires manual run selection at each visit.
 - Apache Commons CSV exports replay events.
 - All optional integrations fail independently of model training.
 
-## TDD and JIRA flow
+## TDD and GitHub collaboration flow
 
 Python tests cover profiles, replay ordering, sanity validation, and the frozen protocol. JUnit/Mockito tests cover event persistence and filesystem safety. Vitest covers replay ordering, deduplication, mistake counting, and improvement summaries.
 
-For team use, create one JIRA story per section above, attach CI results to the story, and only move a story to Done after its automated acceptance tests pass. The visualizer's JIRA button can create a follow-up task for a completed experiment when JIRA credentials are configured.
+For team use, create a GitHub issue for each story, develop on separate branches, and merge changes only after pull request review and required CI tests pass. Researchers run training on their own computers and publish results to MongoDB Atlas with distinct owner IDs. Never commit credentials, checkpoints, raw market datasets, or replay data to Git.

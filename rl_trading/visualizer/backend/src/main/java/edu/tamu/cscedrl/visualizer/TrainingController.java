@@ -28,19 +28,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class TrainingController {
     private final TrainingEventService eventService;
     private final RunArtifactService artifactService;
-    private final AzureArchiveService azureArchiveService;
-    private final JiraIntegrationService jiraIntegrationService;
 
     public TrainingController(
         TrainingEventService eventService,
-        RunArtifactService artifactService,
-        AzureArchiveService azureArchiveService,
-        JiraIntegrationService jiraIntegrationService
+        RunArtifactService artifactService
     ) {
         this.eventService = eventService;
         this.artifactService = artifactService;
-        this.azureArchiveService = azureArchiveService;
-        this.jiraIntegrationService = jiraIntegrationService;
     }
 
     @GetMapping("/health")
@@ -167,16 +161,4 @@ public class TrainingController {
             .body(writer.toString());
     }
 
-    @PostMapping("/runs/{runId}/archive")
-    public Map<String, Object> archive(@PathVariable String runId) {
-        return azureArchiveService.archive(runId);
-    }
-
-    @PostMapping("/runs/{runId}/jira")
-    public Map<String, Object> createJiraIssue(@PathVariable String runId) {
-        return jiraIntegrationService.createExperimentIssue(
-            runId,
-            artifactService.finalClaim(runId)
-        );
-    }
 }
