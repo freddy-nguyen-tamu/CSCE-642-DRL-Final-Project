@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { githubWriter, handleUpload } from './upload.js'
+import { githubWriter, handleDelete, handleUpload } from './upload.js'
 import { handleReplayApi } from './routes.js'
 
 class Collection {
@@ -21,6 +21,24 @@ class Collection {
     for (const key of Object.keys(operations.$unset || {})) delete doc[key]
     this.items.set(filter._id, doc)
     return { modifiedCount: 1 }
+  }
+  async deleteOne(filter) {
+    const doc = this.items.get(filter._id)
+    if (!doc || !Object.entries(filter).every(([key, value]) => doc[key] === value)) {
+      return { deletedCount: 0 }
+    }
+    this.items.delete(filter._id)
+    return { deletedCount: 1 }
+  }
+  async deleteMany(filter) {
+    let count = 0
+    for (const [id, doc] of this.items.entries()) {
+      if (Object.entries(filter).every(([key, value]) => doc[key] === value)) {
+        this.items.delete(id)
+        count += 1
+      }
+    }
+    return { deletedCount: count }
   }
   async replaceOne(filter, replacement) { this.items.set(filter._id, structuredClone(replacement)); return { acknowledged: true } }
   find(filter) {
@@ -111,5 +129,59 @@ describe('GitHub-only publish gateway', () => {
     assert.equal((await handleUpload(request('/api/publish/chunk', { runId, chunkIndex: 0, events: modified }, { token: uploadToken, method: 'PUT' }), database)).status, 409)
     const unexpected = await handleUpload(request('/api/publish/start', { ...startBody(), sourceRunId: '../unsafe' }, { github: 'token' }), database, fakeGitHub(true))
     assert.equal(unexpected.status, 400)
+  })
+})
+
+
+describe('GitHub-authorized permanent run deletion', () => {
+  const prepare = async () => {
+    const database = db()
+    const start = await handleUpload(request('/api/publish/start', startBody(), { github: 'token' }), database, fakeGitHub(true))
+    const { runId, uploadToken } = await start.json()
+    for (const [chunkIndex, batch] of [[0, events(100)], [1, events(102).slice(100)]]) {
+      const result = await handleUpload(request('/api/publish/chunk', { runId, chunkIndex, events: batch }, { token: uploadToken, method: 'PUT' }), database)
+      assert.equal(result.status, 200)
+    }
+    const done = await handleUpload(request('/api/publish/finish', { runId }, { token: uploadToken }), database)
+    assert.equal(done.status, 200)
+    return { database, runId }
+  }
+  const deleteRequest = (id, github = 'token') => request(`/api/publish/runs/${id}`, undefined, { github, method: 'DELETE' })
+
+  it("allows any verified repository writer to delete another collaborator's published run", async () => {
+    const { database, runId } = await prepare()
+    const verified = await githubWriter(deleteRequest(runId), fakeGitHub(true, 'researcher-b'))
+    assert.equal(verified, 'researcher-b')
+    const result = await handleDelete(deleteRequest(runId), database, verified)
+    assert.equal(result.status, 200)
+    assert.deepEqual(await result.json(), { status: 'deleted', runId, deletedBy: 'researcher-b', deletedChunks: 2 })
+    assert.equal(database.runs.items.size, 0)
+    assert.equal(database.chunks.items.size, 0)
+    const view = await handleReplayApi(new Request('https://example.workers.dev/api/runs'), database)
+    assert.deepEqual(await view.json(), [])
+    const repeat = await handleDelete(deleteRequest(runId), database, verified)
+    assert.equal(repeat.status, 404)
+  })
+
+  it('rejects guests, read-only collaborators, unsafe IDs and non-DELETE requests', async () => {
+    const { database, runId } = await prepare()
+    const guest = await githubWriter(deleteRequest(runId, ''), fakeGitHub(true))
+    const viewer = await githubWriter(deleteRequest(runId), fakeGitHub(false))
+    assert.equal(guest, null)
+    assert.equal(viewer, null)
+    assert.equal((await handleDelete(deleteRequest(runId), database, guest)).status, 403)
+    assert.equal((await handleDelete(deleteRequest(runId), database, viewer)).status, 403)
+    assert.equal((await handleDelete(deleteRequest('..%2Fsecret'), database, 'researcher-b')).status, 400)
+    assert.equal((await handleDelete(request(`/api/publish/runs/${runId}`, undefined, { github:'token' }), database, 'researcher-b')).status, 405)
+    assert.equal(database.runs.items.size, 1)
+    assert.equal(database.chunks.items.size, 2)
+  })
+
+  it('cannot delete a partially uploaded run', async () => {
+    const database = db()
+    const res = await handleUpload(request('/api/publish/start', startBody(), {github:'token'}), database, fakeGitHub(true))
+    const { runId } = await res.json()
+    assert.equal((await handleDelete(deleteRequest(runId), database, 'researcher-b')).status, 409)
+    assert.equal(database.runs.items.get(runId).publishState, 'uploading')
   })
 })

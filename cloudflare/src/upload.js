@@ -99,6 +99,9 @@ export async function handleUpload(request, db, fetchImpl = fetch, verifiedLogin
     if (runId.length > 120) return failure('Run name is too long for GitHub login', 400)
     const runs = db.collection('runs')
     const prior = await runs.findOne({ _id: runId })
+    if (prior?.publishState === 'deleting') {
+      return failure('Run is being deleted; retry when deletion finishes', 409)
+    }
     if (prior?.publishState === 'ready') {
       return prior.sha256 === sha256
         ? answer({ status: 'unchanged', runId })
@@ -189,4 +192,40 @@ export async function handleUpload(request, db, fetchImpl = fetch, verifiedLogin
   })
   if (updated.modifiedCount !== 1) return failure('Upload session changed; retry', 409)
   return answer({ status: 'published', runId: run.runId, eventCount })
+}
+
+/** Permanently delete a published run and its replay chunks.
+ * Any currently authorized GitHub repository writer may delete any run.
+ * No upload-session token or public viewer credential grants this ability.
+ */
+export async function handleDelete(request, db, verifiedLogin) {
+  if (request.method !== 'DELETE') return failure('Method not allowed', 405)
+  if (!verifiedLogin || !SAFE_LOGIN.test(verifiedLogin)) {
+    return failure('GitHub repository write access required', 403)
+  }
+  const path = new URL(request.url).pathname
+  const match = /^\/api\/publish\/runs\/([^/]+)$/.exec(path)
+  if (!match) return failure('Unknown deletion endpoint', 404)
+  let runId
+  try { runId = decodeURIComponent(match[1]) } catch { return failure('Invalid run ID', 400) }
+  if (!/^[A-Za-z0-9._-]{1,120}$/.test(runId)) return failure('Invalid run ID', 400)
+
+  const runs = db.collection('runs')
+  const prior = await runs.findOne({ _id: runId })
+  if (!prior) return failure('Published run does not exist', 404)
+  // Do not race against a writer that is still publishing chunks.
+  if (prior.publishState !== 'ready') return failure('Run is not ready for deletion', 409)
+  const locked = await runs.updateOne(
+    { _id: runId, publishState: 'ready' },
+    { $set: { publishState: 'deleting' } },
+  )
+  if (locked.modifiedCount !== 1) return failure('Run changed; retry deletion', 409)
+
+  // Marking the run as deleting hides it from all public read routes before
+  // removing any chunks. A failed delete stays hidden, not partially readable.
+  const removedChunks = await db.collection('replay_chunks').deleteMany({ runId })
+  const removedRun = await runs.deleteOne({ _id: runId, publishState: 'deleting' })
+  if (removedRun.deletedCount !== 1) return failure('Run changed during deletion', 409)
+  return answer({ status: 'deleted', runId, deletedBy: verifiedLogin,
+    deletedChunks: removedChunks.deletedCount })
 }
