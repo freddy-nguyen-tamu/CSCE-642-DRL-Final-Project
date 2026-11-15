@@ -50,10 +50,11 @@ Passing tests means the pipeline works. It does not mean the strategy is profita
 
 ## Sharing published replays (MongoDB Atlas + Cloudflare)
 
-The training script still records runs locally and does not require MongoDB. For the two-person collaboration workflow, put each person's `CSCEDRL_MONGODB_URI` writer connection string in their local, git-ignored `rl_trading/.env`, install `pymongo>=4.10,<5`, then publish finished or interrupted JSONL histories with:
+The training script always records results locally; neither researcher needs MongoDB access. Both collaborators use their **GitHub repository write access** to publish finished or interrupted JSONL histories via the existing Cloudflare Worker:
 
 ```bash
-python rl_trading/scripts/publish_replays_mongodb.py --owner researcher-a --all
+gh auth login -h github.com -s repo
+python rl_trading/scripts/publish_replays_github.py --url https://YOUR_WORKER.workers.dev --all
 ```
 
-Use a different `--owner` for each collaborator (e.g. `researcher-b`). The publisher verifies replay checksums, writes bounded, idempotent MongoDB documents, and publishes a run only after its chunks are verified. Cloudflare uses its own read-only MongoDB user and `REPLAY_ACCESS_KEY` Worker secret to serve saved replays. Visitors enter the shared viewing key, then explicitly select a run; no run is automatically selected on reload. See `rl_trading/visualizer/README.md` for Cloudflare connected-build commands and security notes.
+The Worker verifies the signed-in GitHub account has write permission to this repository, chooses a unique namespace based on the verified GitHub login, and uses its own private MongoDB **writer** secret to upload the recorded events. Run data remains hidden until all chunks are verified; immutable runs may be uploaded repeatedly without duplication. Cloudflare separately uses its read-only MongoDB account and `REPLAY_ACCESS_KEY` for website viewers. Researchers still require their own market-data credentials to train locally. The previous direct MongoDB publisher remains as an optional legacy tool for the project owner. See `rl_trading/visualizer/README.md` for secret setup, security constraints and Cloudflare build commands.
