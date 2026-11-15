@@ -57,4 +57,11 @@ gh auth login -h github.com -s repo
 python rl_trading/scripts/publish_replays_github.py --url https://YOUR_WORKER.workers.dev --all
 ```
 
-The Worker verifies the signed-in GitHub account has write permission to this repository, chooses a unique namespace based on the verified GitHub login, and uses its own private MongoDB **writer** secret to upload the recorded events. Run data remains hidden until all chunks are verified; immutable runs may be uploaded repeatedly without duplication. Cloudflare separately uses its read-only MongoDB account and `REPLAY_ACCESS_KEY` for website viewers. Researchers still require their own market-data credentials to train locally. The previous direct MongoDB publisher remains as an optional legacy tool for the project owner. See `rl_trading/visualizer/README.md` for secret setup, security constraints and Cloudflare build commands.
+The Worker verifies the signed-in GitHub account has write permission to this repository, chooses a unique namespace based on the verified GitHub login, and uses its own private MongoDB **writer** secret to upload the recorded events. Run data remains hidden until all chunks are verified; immutable runs may be uploaded repeatedly without duplication. Cloudflare uses its read-only MongoDB account to serve public replay data to guests; viewing no longer requires an access key. Researchers still require their own market-data credentials to train locally. The previous direct MongoDB publisher remains as an optional legacy tool for the project owner. See `rl_trading/visualizer/README.md` for secret setup, security constraints and Cloudflare build commands.
+
+
+### Browser management (GitHub login modal)
+
+Guests can open the public dashboard and choose any published replay without signing in. Writers click **Manage runs** to open the GitHub login modal. After authorizing GitHub, the modal permits folder/file uploads and deleting any run after typing the exact published run ID. All writes recheck GitHub repository write permission; GitHub tokens are encrypted in an HttpOnly Cloudflare session cookie and never exposed to frontend JavaScript. Large experiments should use the existing GitHub CLI publisher.
+
+The project owner must register a GitHub OAuth App and configure `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, and `AUTH_SESSION_SECRET` as Cloudflare secrets. Detailed setup instructions are in `rl_trading/visualizer/README.md`.

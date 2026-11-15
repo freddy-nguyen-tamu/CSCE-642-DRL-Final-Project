@@ -1,16 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
-import { getReplay, listRuns, setReplayAccessKey } from './api.js'
+import { getReplay, listRuns } from './api.js'
 
 describe('Cloudflare and local replay transport', () => {
-  it('uses private header without putting the viewer secret in a URL', async () => {
+  it('fetches public runs without supplying credentials or keys', async () => {
     const old = globalThis.fetch
     try {
       globalThis.fetch = vi.fn(async () => new Response('[]', { status: 200 }))
-      setReplayAccessKey('private-access')
       await listRuns()
       expect(globalThis.fetch.mock.calls[0][0]).toBe('/api/runs')
-      expect(globalThis.fetch.mock.calls[0][1].headers['X-Replay-Key']).toBe('private-access')
-    } finally { globalThis.fetch = old; setReplayAccessKey('') }
+      expect(globalThis.fetch.mock.calls[0][1]).toBeUndefined()
+    } finally { globalThis.fetch = old }
   })
   it('paginates ordered frames rather than requiring an enormous server response', async () => {
     const old = globalThis.fetch
@@ -26,11 +25,29 @@ describe('Cloudflare and local replay transport', () => {
       expect(globalThis.fetch).toHaveBeenCalledTimes(2)
     } finally { globalThis.fetch = old }
   })
-  it('surfaces missing access as an explicit 401', async () => {
+  it('surfaces a database outage instead of asking for a retired key', async () => {
     const old = globalThis.fetch
     try {
-      globalThis.fetch = vi.fn(async () => new Response('{"error":"Access key required"}', { status: 401 }))
-      await expect(listRuns()).rejects.toMatchObject({ status: 401 })
+      globalThis.fetch = vi.fn(async () => new Response('{"error":"Storage unavailable"}', { status: 503 }))
+      await expect(listRuns()).rejects.toMatchObject({ status: 503 })
+    } finally { globalThis.fetch = old }
+  })
+})
+
+describe('collaborator management API', () => {
+  it('checks session and sends delete requests with explicit CSRF header', async () => {
+    const { getAuthStatus, deletePublishedRun } = await import('./api.js')
+    const old = globalThis.fetch
+    try {
+      globalThis.fetch = vi.fn(async url => new Response(JSON.stringify(
+        url === '/api/auth/me' ? { enabled: true, authenticated: true, login: 'researcher-b' } : { status: 'deleted' }
+      ), { status: 200 }))
+      expect((await getAuthStatus()).login).toBe('researcher-b')
+      await deletePublishedRun('researcher-b__run1')
+      expect(globalThis.fetch.mock.calls[1][0]).toBe('/api/publish/runs/researcher-b__run1')
+      expect(globalThis.fetch.mock.calls[1][1]).toMatchObject({
+        method: 'DELETE', credentials: 'same-origin', headers: { 'X-CSCEDRL-Action': '1' },
+      })
     } finally { globalThis.fetch = old }
   })
 })

@@ -1,7 +1,5 @@
 // The local Spring Boot server and the read-only Cloudflare Worker share the
 // same /api/runs contract. No MongoDB credentials are ever shipped to Vue.
-let replayAccessKey = ''
-export const setReplayAccessKey = (value) => { replayAccessKey = String(value || '').trim() }
 
 const json = async (response) => {
   if (!response.ok) {
@@ -16,10 +14,8 @@ const json = async (response) => {
 }
 
 const requestJson = async (url, options = undefined) => {
-  const headers = { ...(options?.headers || {}) }
-  if (replayAccessKey) headers['X-Replay-Key'] = replayAccessKey
   try {
-    return await fetch(url, { ...(options || {}), headers }).then(json)
+    return await fetch(url, options).then(json)
   } catch (error) {
     if (error instanceof TypeError) {
       throw new Error('Replay API is unreachable. Check the server or Cloudflare Worker deployment.')
@@ -87,3 +83,17 @@ export const downloadReplayCsv = (runId, events) => {
   link.remove()
   URL.revokeObjectURL(url)
 }
+
+// Guests read public replays. A signed-in collaborator may manage runs via
+// the HttpOnly GitHub OAuth cookie; the token is never exposed to Vue.
+export const getAuthStatus = () => requestJson('/api/auth/me')
+export const signOutGithub = () => requestJson('/api/auth/logout', {
+  method: 'POST', credentials: 'same-origin',
+  headers: { 'X-CSCEDRL-Action': '1' },
+})
+export const deletePublishedRun = (runId) => requestJson(
+  `/api/publish/runs/${encodeURIComponent(runId)}`, {
+    method: 'DELETE', credentials: 'same-origin',
+    headers: { 'X-CSCEDRL-Action': '1' },
+  },
+)

@@ -11,25 +11,87 @@
       </div>
       <div class="hero-actions">
         <span :class="['status', backendAvailable ? 'status-supported' : '']">
-          {{ liveConnected ? 'LIVE' : backendAvailable ? 'READY / REPLAY' : liveMode ? 'CONNECTING' : 'ACCESS REQUIRED' }}
+          {{ liveConnected ? 'LIVE' : backendAvailable ? 'READY / REPLAY' : 'CONNECTING' }}
         </span>
         <button type="button" @click="refreshRuns">Refresh runs</button>
+        <button type="button" class="account-trigger" @click="openAuth">
+          <span class="account-avatar" aria-hidden="true">{{ auth.authenticated ? auth.login?.slice(0, 1)?.toUpperCase() : 'G' }}</span>
+          {{ auth.authenticated ? `@${auth.login}` : 'Manage runs' }}
+        </button>
       </div>
     </section>
 
-    <section v-if="!liveMode && !backendAvailable" class="panel access-panel">
-      <div class="section-heading">
-        <h2>Shared MongoDB replays</h2>
-        <p>Enter the team's replay access key. The key stays in this browser tab and is not saved.</p>
-      </div>
-      <form class="access-controls" @submit.prevent="unlockRuns">
-        <label>
-          <span>Replay access key</span>
-          <input v-model="viewerKey" type="password" autocomplete="off" placeholder="Shared access key" required />
-        </label>
-        <button type="submit" :disabled="!viewerKey.trim()">Unlock and refresh runs</button>
-      </form>
-    </section>
+    <div v-if="authOpen" class="access-modal-backdrop" @click.self="closeAuth">
+      <section ref="modalPanel" class="access-modal" role="dialog" aria-modal="true"
+        aria-labelledby="access-modal-title" tabindex="-1" @keydown="onModalKeydown">
+        <div class="access-modal-topbar">
+          <div class="access-modal-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+              stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 7v5c0 5.2 3.6 8.5 8 10 4.4-1.5 8-4.8 8-10V7z"/><path d="m9 12 2 2 4-4"/></svg>
+          </div>
+          <button type="button" class="access-modal-close" aria-label="Close dialog" @click="closeAuth">×</button>
+        </div>
+        <p class="eyebrow access-modal-eyebrow">CSCEDRL · Research workspace</p>
+        <h2 id="access-modal-title">{{ auth.authenticated ? 'Manage research replays' : 'Collaborator sign in' }}</h2>
+        <p class="access-modal-subtitle" v-if="!auth.authenticated">
+          Training results are public to view. Sign in with your GitHub account to upload or permanently delete a run.
+        </p>
+        <p class="access-modal-subtitle" v-else>
+          Signed in as <strong>@{{ auth.login }}</strong>. Your repository write access is checked before every change.
+        </p>
+        <p v-if="authMessage" class="access-modal-message" role="alert">{{ authMessage }}</p>
+        <template v-if="!auth.authenticated">
+          <a v-if="auth.enabled" class="access-modal-primary" href="/api/auth/login">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" width="19" height="19">
+              <path d="M12 .8A11.2 11.2 0 0 0 8.46 22.62c.56.1.77-.24.77-.54v-2.09c-3.13.68-3.79-1.33-3.79-1.33-.52-1.32-1.26-1.67-1.26-1.67-1.03-.71.08-.69.08-.69 1.14.08 1.74 1.18 1.74 1.18 1.02 1.74 2.67 1.24 3.32.95.1-.73.4-1.24.72-1.53-2.5-.29-5.12-1.25-5.12-5.54 0-1.22.43-2.22 1.15-3.01-.12-.29-.5-1.43.11-2.98 0 0 .94-.3 3.08 1.15a10.7 10.7 0 0 1 5.61 0c2.14-1.45 3.07-1.15 3.07-1.15.62 1.55.24 2.69.12 2.98.72.79 1.15 1.79 1.15 3.01 0 4.3-2.63 5.24-5.13 5.52.41.35.77 1.02.77 2.05v3.02c0 .3.2.65.78.54A11.2 11.2 0 0 0 12 .8Z"/>
+            </svg>
+            Continue with GitHub
+          </a>
+          <p v-else class="access-modal-setup">GitHub sign-in is not configured yet. The project owner must add the OAuth application secrets to Cloudflare.</p>
+          <div class="access-modal-assurance">
+            <span class="access-status-dot"></span>
+            Read-only browsing stays public · GitHub write access is required for changes
+          </div>
+        </template>
+        <template v-else>
+          <div class="access-manager">
+            <div class="access-manager-section">
+              <div class="access-manager-heading">
+                <div><strong>Upload an experiment</strong><small>Select a replay folder or its JSONL and manifest files</small></div>
+              </div>
+              <div class="access-manager-buttons">
+                <button type="button" class="access-modal-primary access-manager-button" :disabled="authBusy" @click="folderInput?.click()">Choose experiment folder</button>
+                <button type="button" :disabled="authBusy" @click="filesInput?.click()">Choose replay files</button>
+              </div>
+              <input ref="folderInput" class="access-file-input" type="file" webkitdirectory multiple @change="onUploadFiles" aria-label="Choose experiment folder"/>
+              <input ref="filesInput" class="access-file-input" type="file" accept=".jsonl,.json" multiple @change="onUploadFiles" aria-label="Choose replay files"/>
+              <small class="access-manager-tip">Choose a folder containing <code>replay/events.jsonl</code>. For large runs, use the GitHub CLI publisher.</small>
+              <p v-if="uploadProgress" class="access-modal-status" aria-live="polite">{{ uploadProgress }}</p>
+            </div>
+            <div class="access-manager-section access-danger-section">
+              <div class="access-manager-heading">
+                <div><strong>Delete a published run</strong><small>Permanent removal of the run and all recorded frames</small></div>
+              </div>
+              <label class="access-delete-label" for="managed-run">Published experiment</label>
+              <select id="managed-run" v-model="managedRunId" class="access-delete-input" @change="deleteConfirmation = ''">
+                <option value="">Choose a run</option>
+                <option v-for="run in runs" :key="run.runId" :value="run.runId">{{ run.runId }}</option>
+              </select>
+              <template v-if="managedRunId">
+                <p class="access-delete-target">{{ managedRunId }}</p>
+                <label class="access-delete-label" for="delete-run-confirm">Type the exact run ID to confirm</label>
+                <input id="delete-run-confirm" v-model="deleteConfirmation" class="access-delete-input" autocomplete="off" spellcheck="false" :placeholder="managedRunId"/>
+                <button type="button" class="access-danger-button" :disabled="authBusy || deleteConfirmation !== managedRunId" @click="confirmDeleteRun">Delete selected run permanently</button>
+              </template>
+            </div>
+          </div>
+          <div class="access-modal-footer">
+            <span>Verified GitHub collaborator · @{{ auth.login }}</span>
+            <button type="button" :disabled="authBusy" @click="signOut">Sign out</button>
+          </div>
+        </template>
+      </section>
+    </div>
 
     <section class="panel control-panel">
       <div class="control-grid">
@@ -371,11 +433,14 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import MetricChart from './components/MetricChart.vue'
+import { publishFiles } from './browserPublish.js'
 import {
   downloadReplayCsv,
-  setReplayAccessKey,
+  deletePublishedRun,
+  getAuthStatus,
+  signOutGithub,
   getArtifacts,
   getReplay,
   listRuns,
@@ -403,7 +468,17 @@ const playbackSpeed = ref(5)
 const liveConnected = ref(false)
 const backendAvailable = ref(false)
 const errorMessage = ref('')
-const viewerKey = ref('')
+const auth = ref({ enabled: false, authenticated: false, login: null })
+const authOpen = ref(false)
+const authBusy = ref(false)
+const authMessage = ref('')
+const uploadProgress = ref('')
+const deleteConfirmation = ref('')
+const managedRunId = ref('')
+const modalPanel = ref(null)
+const filesInput = ref(null)
+const folderInput = ref(null)
+let previousFocus = null
 let stream = null
 let timer = null
 let runRefreshTimer = null
@@ -630,11 +705,6 @@ const refreshRuns = async () => {
   }
 }
 
-const unlockRuns = async () => {
-  setReplayAccessKey(viewerKey.value)
-  await refreshRuns()
-}
-
 const closeStream = () => {
   stream?.close()
   stream = null
@@ -728,13 +798,100 @@ watch(playbackSpeed, () => {
 
 const exportSelectedRun = () => downloadReplayCsv(selectedRunId.value, events.value)
 
-onMounted(async () => {
-  if (liveMode) {
+const refreshAuth = async () => {
+  try { auth.value = await getAuthStatus() }
+  catch { auth.value = { enabled: false, authenticated: false, login: null } }
+}
+const openAuth = async () => {
+  previousFocus = document.activeElement
+  authMessage.value = ''
+  authOpen.value = true
+  managedRunId.value = selectedRunId.value
+  await refreshAuth()
+  await nextTick()
+  modalPanel.value?.focus()
+}
+const closeAuth = () => {
+  if (authBusy.value) return
+  authOpen.value = false
+  authMessage.value = ''
+  deleteConfirmation.value = ''
+  nextTick(() => previousFocus?.focus?.())
+}
+const onModalKeydown = event => {
+  if (event.key === 'Escape') { event.preventDefault(); closeAuth(); return }
+  if (event.key !== 'Tab' || !modalPanel.value) return
+  const focusable = [...modalPanel.value.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled)')]
+    .filter(el => el.getClientRects().length)
+  if (!focusable.length) return
+  const first = focusable[0]
+  const last = focusable.at(-1)
+  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
+  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+}
+watch(authOpen, open => document.body.classList.toggle('access-modal-visible', open))
+const onUploadFiles = async event => {
+  const files = [...(event.target.files || [])]
+  event.target.value = ''
+  if (!files.length) return
+  authBusy.value = true
+  authMessage.value = ''
+  uploadProgress.value = 'Validating replay files…'
+  try {
+    const result = await publishFiles(files, message => { uploadProgress.value = message })
+    uploadProgress.value = result.status === 'unchanged'
+      ? `Already published: ${result.runId}` : `Published successfully: ${result.runId}`
     await refreshRuns()
-    runRefreshTimer = setInterval(refreshRuns, 3000)
+  } catch (error) {
+    uploadProgress.value = ''
+    authMessage.value = String(error.message || error)
+    if (/401|403/.test(authMessage.value)) await refreshAuth()
+  } finally { authBusy.value = false }
+}
+const confirmDeleteRun = async () => {
+  const runId = managedRunId.value
+  if (!runId || deleteConfirmation.value !== runId || authBusy.value) return
+  authBusy.value = true
+  authMessage.value = ''
+  try {
+    const response = await deletePublishedRun(runId)
+    if (response.status !== 'deleted') throw new Error('The deletion was not confirmed')
+    deleteConfirmation.value = ''
+    managedRunId.value = ''
+    uploadProgress.value = `Deleted ${runId}`
+    await refreshRuns()
+  } catch (error) {
+    authMessage.value = String(error.message || error)
+    if (/401|403/.test(authMessage.value)) await refreshAuth()
+  } finally { authBusy.value = false }
+}
+const signOut = async () => {
+  authBusy.value = true
+  try { await signOutGithub(); auth.value = { ...auth.value, authenticated: false, login: null } }
+  catch (error) { authMessage.value = String(error.message || error) }
+  finally { authBusy.value = false }
+}
+
+
+onMounted(async () => {
+  await refreshAuth()
+  const params = new URLSearchParams(window.location.search)
+  const result = params.get('auth')
+  if (result) {
+    window.history.replaceState({}, '', window.location.pathname + window.location.hash)
+    await openAuth()
+    authMessage.value = ({ permission: 'Your GitHub account does not have write access to this repository.',
+      denied: 'GitHub did not authorize access.', cancelled: 'Sign-in was cancelled.',
+      state: 'Sign-in expired or could not be verified. Please try again.',
+      setup: 'The project owner needs to configure GitHub OAuth in Cloudflare.',
+      service: 'GitHub sign-in is temporarily unavailable.' })[result] || ''
+    if (result === 'success') uploadProgress.value = 'Signed in with GitHub. You can now manage published runs.'
   }
+  await refreshRuns()
+  if (liveMode) runRefreshTimer = setInterval(refreshRuns, 3000)
 })
 onBeforeUnmount(() => {
+  document.body.classList.remove('access-modal-visible')
   closeStream()
   pauseReplay()
   if (runRefreshTimer) clearInterval(runRefreshTimer)

@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "test": "node --test cloudflare/src/*.test.js",
+    "test": "node --test cloudflare/src/*.test.js rl_trading/visualizer/frontend/src/browserPublish.test.node.js",
     "build": "npm --prefix rl_trading/visualizer/frontend run build",
     "deploy": "wrangler deploy"
   },
