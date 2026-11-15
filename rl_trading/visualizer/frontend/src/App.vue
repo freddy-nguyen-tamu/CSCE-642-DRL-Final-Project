@@ -4,15 +4,16 @@
       <div class="hero-copy">
         <p class="eyebrow">CSCEDRL reinforcement learning</p>
         <h1>Training Visualizer & Replay</h1>
-        <p class="lede">
-          See whether PPO, SAC, and TD3 are actually improving as training runs.
-          The same recorded frames stay available for replay after training ends.
-        </p>
+        <p class="lede">Improve PPO, SAC, TD3.</p>
       </div>
       <div class="hero-actions">
         <button type="button" class="account-trigger" @click="openAuth">
-          <span class="account-avatar" aria-hidden="true">{{ auth.authenticated ? auth.login?.slice(0, 1)?.toUpperCase() : 'G' }}</span>
-          <span class="account-label">{{ auth.authenticated ? `@${auth.login}` : 'Manage runs' }}</span>
+          <span class="account-avatar account-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="15" height="15">
+              <path d="M12 .8A11.2 11.2 0 0 0 8.46 22.62c.56.1.77-.24.77-.54v-2.09c-3.13.68-3.79-1.33-3.79-1.33-.52-1.32-1.26-1.67-1.26-1.67-1.03-.71.08-.69.08-.69 1.14.08 1.74 1.18 1.74 1.18 1.02 1.74 2.67 1.24 3.32.95.1-.73.4-1.24.72-1.53-2.5-.29-5.12-1.25-5.12-5.54 0-1.22.43-2.22 1.15-3.01-.12-.29-.5-1.43.11-2.98 0 0 .94-.3 3.08 1.15a10.7 10.7 0 0 1 5.61 0c2.14-1.45 3.07-1.15 3.07-1.15.62 1.55.24 2.69.12 2.98.72.79 1.15 1.79 1.15 3.01 0 4.3-2.63 5.24-5.13 5.52.41.35.77 1.02.77 2.05v3.02c0 .3.2.65.78.54A11.2 11.2 0 0 0 12 .8Z"/>
+            </svg>
+          </span>
+          <span class="account-label">{{ auth.authenticated ? `@${auth.login}` : 'Log In' }}</span>
         </button>
         <div class="hero-utility-actions">
           <span :class="['status', backendAvailable ? 'status-supported' : '']">
@@ -29,8 +30,7 @@
         <div class="access-modal-topbar">
           <div class="access-modal-brand">
             <div class="access-modal-mark" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-                stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 7v5c0 5.2 3.6 8.5 8 10 4.4-1.5 8-4.8 8-10V7z"/><path d="m9 12 2 2 4-4"/></svg>
+              <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><path d="M12 .8A11.2 11.2 0 0 0 8.46 22.62c.56.1.77-.24.77-.54v-2.09c-3.13.68-3.79-1.33-3.79-1.33-.52-1.32-1.26-1.67-1.26-1.67-1.03-.71.08-.69.08-.69 1.14.08 1.74 1.18 1.74 1.18 1.02 1.74 2.67 1.24 3.32.95.1-.73.4-1.24.72-1.53-2.5-.29-5.12-1.25-5.12-5.54 0-1.22.43-2.22 1.15-3.01-.12-.29-.5-1.43.11-2.98 0 0 .94-.3 3.08 1.15a10.7 10.7 0 0 1 5.61 0c2.14-1.45 3.07-1.15 3.07-1.15.62 1.55.24 2.69.12 2.98.72.79 1.15 1.79 1.15 3.01 0 4.3-2.63 5.24-5.13 5.52.41.35.77 1.02.77 2.05v3.02c0 .3.2.65.78.54A11.2 11.2 0 0 0 12 .8Z"/></svg>
             </div>
             <p class="eyebrow access-modal-eyebrow">CSCEDRL · Research workspace</p>
           </div>
@@ -41,7 +41,7 @@
           Training results are public to view. Sign in with your GitHub account to upload or permanently delete a run.
         </p>
         <p class="access-modal-subtitle" v-else>
-          Signed in as <strong>@{{ auth.login }}</strong>. Your repository write access is checked before every change.
+          Signed in as <strong>@{{ auth.login }}</strong>.
         </p>
         <p v-if="authMessage" class="access-modal-message" role="alert">{{ authMessage }}</p>
         <template v-if="!auth.authenticated">
@@ -51,7 +51,7 @@
             </svg>
             Continue with GitHub
           </a>
-          <p v-else class="access-modal-setup">GitHub sign-in is not configured yet. The project owner must add the OAuth application secrets to Cloudflare.</p>
+          <p v-else class="access-modal-setup">GitHub sign-in is not configured yet. The project owner must add the GitHub application secrets to Cloudflare.</p>
           <div class="access-modal-assurance">
             <span class="access-status-dot"></span>
             Read-only browsing stays public · GitHub write access is required for changes
@@ -59,7 +59,7 @@
         </template>
         <template v-else>
           <div class="access-manager">
-            <div class="access-manager-section">
+            <div ref="uploadSection" class="access-manager-section">
               <div class="access-manager-heading">
                 <div><strong>Upload an experiment</strong><small>Select a replay folder or its JSONL and manifest files</small></div>
               </div>
@@ -97,42 +97,111 @@
       </section>
     </div>
 
-    <section class="panel control-panel">
-      <div class="control-grid">
-        <label>
+    <div v-if="workflowOpen" class="access-modal-backdrop" @click.self="closeWorkflow">
+      <section ref="workflowPanel" class="access-modal workflow-modal" role="dialog" aria-modal="true"
+        aria-labelledby="workflow-modal-title" tabindex="-1" @keydown="onWorkflowKeydown">
+        <div class="access-modal-topbar">
+          <div class="access-modal-brand">
+            <div class="access-modal-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 6.5h16"/><path d="M7 10.5 10 13l-3 2.5"/><path d="M12.5 15.5h4"/><rect x="3" y="4" width="18" height="16" rx="2"/>
+              </svg>
+            </div>
+            <p class="eyebrow access-modal-eyebrow">CSCEDRL · Local workflow</p>
+          </div>
+          <button type="button" class="access-modal-close" aria-label="Close dialog" @click="closeWorkflow">×</button>
+        </div>
+        <h2 id="workflow-modal-title">Train and run on local</h2>
+        <p class="access-modal-subtitle">Copy the command below to clone, install, launch the visualizer, and start a local training run.</p>
+        <div class="workflow-actions">
+          <button type="button" class="access-modal-primary workflow-copy" @click="copyWorkflowCommand">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18">
+              <rect x="9" y="9" width="10" height="10" rx="1.8"/>
+              <rect x="5" y="5" width="10" height="10" rx="1.8"/>
+            </svg>
+            {{ workflowCopied ? 'Copied' : 'Copy command' }}
+          </button>
+        </div>
+        <pre class="workflow-command">{{ localSetupCommand }}</pre>
+      </section>
+    </div>
+
+    <section class="panel trend-overview-panel" aria-label="Training performance overview">
+      <div class="trend-overview-heading">
+        <div class="trend-overview-title">
+          <h2>Metrics at a glance</h2>
+          <span class="trend-overview-context">{{ selectedRunId ? contextLabel : 'Choose a run from the right sidebar' }}</span>
+        </div>
+        <div v-if="selectedRunId" class="trend-overview-totals" aria-label="Trend counts">
+          <span class="trend-overview-total trend-negative">{{ overviewCounts.worsening }} worsening</span>
+          <span class="trend-overview-total trend-positive">{{ overviewCounts.improving }} improving</span>
+        </div>
+      </div>
+      <div class="trend-overview-strip" role="region" aria-label="Recorded metrics, worsening first" tabindex="0">
+        <article v-for="item in overviewItems" :key="item.id"
+          :class="['trend-overview-tile', statusClass(item.status), { 'trend-overview-highlight': item.highlight }]"
+          :title="item.title">
+          <span class="trend-overview-label">{{ item.label }}</span>
+          <strong class="trend-overview-value">{{ item.value }}</strong>
+          <small class="trend-overview-direction">{{ item.statusLabel }}</small>
+        </article>
+        <p v-if="!overviewItems.length" class="trend-overview-empty">Choose a saved run to view metric trends.</p>
+      </div>
+    </section>
+
+    <button type="button" :class="['run-sidebar-toggle', { 'run-sidebar-toggle-open': sidebarOpen }]"
+      :aria-label="sidebarOpen ? 'Close experiment sidebar' : 'Open experiment sidebar'"
+      :aria-expanded="sidebarOpen" aria-controls="run-sidebar"
+      :title="sidebarOpen ? 'Hide run selection' : 'Choose a run'" @click="sidebarOpen = !sidebarOpen">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+        stroke-linecap="round" stroke-linejoin="round">
+        <path :d="sidebarOpen ? 'm9 5 7 7-7 7' : 'm15 5-7 7 7 7'" />
+      </svg>
+    </button>
+    <div v-if="sidebarOpen" class="run-sidebar-scrim" aria-hidden="true" @click="sidebarOpen = false"></div>
+    <aside id="run-sidebar" v-if="sidebarOpen" class="run-sidebar" aria-label="Experiment selection and details" @keydown.esc="sidebarOpen = false">
+      <div class="run-sidebar-heading">
+        <p class="eyebrow">Research replays</p>
+        <h2>Experiment selection</h2>
+      </div>
+      <div class="run-sidebar-content">
+        <label class="run-sidebar-select">
           <span>Saved experiment run</span>
-          <select v-model="selectedRunId" @change="selectRun(selectedRunId)">
+          <select v-model="selectedRunId" @change="selectRun(selectedRunId); sidebarOpen = false">
             <option value="">Select a run</option>
             <option v-for="(run, index) in runs" :key="run.runId" :value="run.runId">
               {{ runOptionLabel(run, index) }}
             </option>
           </select>
         </label>
-        <div class="control-readout">
-          <span>Profile</span>
-          <strong>{{ selectedRun?.profile || artifacts?.runManifest?.profile || '—' }}</strong>
+        <div class="run-sidebar-readouts">
+          <div class="control-readout">
+            <span>Profile</span>
+            <strong>{{ selectedRun?.profile || artifacts?.runManifest?.profile || '—' }}</strong>
+          </div>
+          <div class="control-readout">
+            <span>Phase</span>
+            <strong>{{ currentEvent?.phase || selectedRun?.currentPhase || '—' }}</strong>
+          </div>
+          <div class="control-readout">
+            <span>Algorithm / seed</span>
+            <strong>{{ contextLabel }}</strong>
+          </div>
+          <div class="control-readout">
+            <span>Timestep</span>
+            <strong>{{ formatInteger(currentEvent?.timestep ?? selectedRun?.currentTimestep) }}</strong>
+          </div>
         </div>
-        <div class="control-readout">
-          <span>Phase</span>
-          <strong>{{ currentEvent?.phase || selectedRun?.currentPhase || '—' }}</strong>
-        </div>
-        <div class="control-readout">
-          <span>Algorithm / seed</span>
-          <strong>{{ contextLabel }}</strong>
-        </div>
-        <div class="control-readout">
-          <span>Timestep</span>
-          <strong>{{ formatInteger(currentEvent?.timestep ?? selectedRun?.currentTimestep) }}</strong>
-        </div>
+        <p v-if="errorMessage" class="error-message" role="alert">{{ errorMessage }}</p>
+        <p v-else-if="backendAvailable && !runs.length" class="integration-message">
+          No published runs yet. Log in to upload a local training run.
+        </p>
+        <p v-else-if="backendAvailable && !selectedRunId && runs.length" class="run-history-note">
+          {{ runs.length }} saved runs. Choose an experiment to inspect.
+        </p>
+        <button type="button" class="run-sidebar-refresh" @click="refreshRuns">Refresh runs</button>
       </div>
-      <p v-if="errorMessage" class="error-message">{{ errorMessage }}</p>
-      <p v-else-if="backendAvailable && !runs.length" class="integration-message">
-        No published runs yet. Each researcher can publish their recorded experiments to MongoDB Atlas.
-      </p>
-      <p v-else-if="backendAvailable && !selectedRunId && runs.length" class="run-history-note">
-        {{ runs.length }} saved runs. Choose an experiment to inspect; nothing is selected automatically.
-      </p>
-    </section>
+    </aside>
 
     <section class="panel learning-progress-panel">
       <div class="section-heading split-heading">
@@ -237,10 +306,6 @@
       <div class="section-heading split-heading">
         <div>
           <h2>Replay control</h2>
-          <p>
-            Scrub backward to inspect an earlier mistake, or play the complete
-            learning record at a faster speed after training is finished.
-          </p>
         </div>
         <div class="replay-actions">
           <button type="button" :disabled="!events.length" @click="toggleReplay">
@@ -363,10 +428,7 @@
     <section class="panel metric-trend-panel">
       <div class="section-heading">
         <h2>Every recorded metric trend</h2>
-        <p>
-          Green means the recent trend is improving and red means it is worsening once enough observations exist.
-          Gray metrics are still tracked, but they have no scientifically defensible one-way “better” direction by themselves.
-        </p>
+        <p>Green = improving · Red = worsening · Gray = context only.</p>
       </div>
       <div class="table-wrap">
         <table class="trend-table">
@@ -393,16 +455,13 @@
           </tbody>
         </table>
       </div>
-      <p class="muted metric-context-note">
-        Identifiers, timestamps, booleans, and allocation vectors remain visible in the raw replay frame below, but they are context rather than performance variables and are not falsely labeled good or bad.
-      </p>
     </section>
 
-    <section class="panel">
+    <section class="panel quick-actions-panel">
       <div class="section-heading split-heading">
         <div>
-          <h2>Evidence and integration</h2>
-          <p>Training data remains local until a collaborator explicitly publishes a replay to MongoDB Atlas.</p>
+          <h2>Workflow</h2>
+          <p>Local train → log in → upload a run.</p>
         </div>
         <div class="replay-actions">
           <button type="button" :disabled="!events.length" @click="exportSelectedRun">
@@ -410,26 +469,22 @@
           </button>
         </div>
       </div>
-      <div class="integration-grid">
-        <article>
-          <strong>MongoDB Atlas</strong>
-          <p>Shared, versioned experiment replays. Two researchers publish separately and choose a run on each visit.</p>
-        </article>
-        <article>
-          <strong>Cloudflare Workers</strong>
-          <p>A read-only API serves saved metrics without exposing database credentials or running a Java server online.</p>
-        </article>
-        <article>
-          <strong>Local Python + Spring Boot</strong>
-          <p>RL training and optional live visualization continue on each researcher's own machine.</p>
-        </article>
-      </div>
+      <ol class="workflow-steps">
+        <li>
+          <button type="button" class="workflow-link" @click="openWorkflow">Train and run on local</button>
+        </li>
+        <li>
+          <button type="button" class="workflow-link" @click="openAuth()">Log in</button>
+        </li>
+        <li>
+          <button type="button" class="workflow-link" @click="openUpload">Upload training results</button>
+        </li>
+      </ol>
     </section>
 
     <section class="panel event-panel">
       <div class="section-heading">
         <h2>Current replay frame</h2>
-        <p>Raw recorded telemetry makes the visual layer auditable rather than decorative.</p>
       </div>
       <pre>{{ prettyCurrentEvent }}</pre>
     </section>
@@ -474,15 +529,59 @@ const backendAvailable = ref(false)
 const errorMessage = ref('')
 const auth = ref({ enabled: false, authenticated: false, login: null })
 const authOpen = ref(false)
+const sidebarOpen = ref(false)
+const workflowOpen = ref(false)
 const authBusy = ref(false)
 const authMessage = ref('')
 const uploadProgress = ref('')
 const deleteConfirmation = ref('')
 const managedRunId = ref('')
 const modalPanel = ref(null)
+const workflowPanel = ref(null)
+const uploadSection = ref(null)
 const filesInput = ref(null)
 const folderInput = ref(null)
 let previousFocus = null
+const workflowCopied = ref(false)
+const authTarget = ref('')
+const localSetupCommand = `bash <<'CSCEDRL_LOCAL'
+set -Eeuo pipefail
+
+ROOT="$PWD"
+REPO="$ROOT/CSCE-642-DRL-Final-Project"
+
+if [ -d "$ROOT/.git" ] && [ -f "$ROOT/run_rl.py" ]; then
+  REPO="$ROOT"
+elif [ ! -d "$REPO/.git" ]; then
+  git clone https://github.com/freddy-nguyen-tamu/CSCE-642-DRL-Final-Project.git "$REPO"
+fi
+
+cd "$REPO"
+
+if ! command -v git >/dev/null || ! command -v python3 >/dev/null || ! command -v java >/dev/null || ! command -v node >/dev/null || ! command -v npm >/dev/null || ! command -v mvn >/dev/null; then
+  sudo apt-get update
+  sudo apt-get install -y git python3 python3-venv python3-pip openjdk-17-jdk nodejs npm maven
+fi
+
+if [ ! -x rl_trading/.venv/bin/python ]; then
+  python3 -m venv rl_trading/.venv
+fi
+
+PYTHON="$REPO/rl_trading/.venv/bin/python"
+"$PYTHON" -m pip install -r rl_trading/requirements.txt
+
+export VISUALIZER_INGEST_URL="http://127.0.0.1:8080/api/ingest"
+export VISUALIZER_KAFKA_ENABLED="false"
+export VISUALIZER_MONGODB_URI=""
+
+"$PYTHON" rl_trading/visualizer/start_visualizer.py --background
+
+RUN_ID="local_$(date -u +%Y%m%dT%H%M%SZ)_$RANDOM"
+"$PYTHON" run_rl.py --run-id "$RUN_ID" --profile laptop --no-visualizer || true
+
+printf '\nOpen http://localhost:5173 and choose your run.\n'
+CSCEDRL_LOCAL`
+
 let stream = null
 let timer = null
 let runRefreshTimer = null
@@ -678,6 +777,32 @@ const trendClass = (value, count) => {
   if (Number(value) < -1e-12) return 'trend-negative'
   return 'trend-neutral'
 }
+// Complete compact overview of recorded scalar metrics, without duplicate
+// headline numbers or explanatory evidence. Worst trends are visible first.
+const overviewItems = computed(() => {
+  if (!selectedRunId.value) return []
+  const priority = { worsening: 0, improving: 1, stable: 2, waiting: 3, context: 4 }
+  const highlighted = new Set(['sharpe_ratio', 'total_return', 'maximum_drawdown', 'mean_reward_100'])
+  return metricTrends.value.map(row => ({
+    id: `metric-${row.group}-${row.key}`,
+    label: `${row.group === 'Training' ? 'Train' : row.group === 'Validation' ? 'Val' : row.group} · ${row.metricLabel}`,
+    value: formatMetricValue(row),
+    status: row.status,
+    statusLabel: row.status === 'worsening' ? 'Worsening'
+      : row.status === 'improving' ? 'Improving'
+      : row.status === 'waiting' ? 'Waiting'
+      : row.status === 'stable' ? 'Stable' : 'Context',
+    title: `${row.group} · ${row.metricLabel}`,
+    highlight: highlighted.has(row.key),
+  })).sort((a, b) =>
+    (priority[a.status] ?? 4) - (priority[b.status] ?? 4),
+  )
+})
+const overviewCounts = computed(() => ({
+  improving: overviewItems.value.filter(item => item.status === 'improving').length,
+  worsening: overviewItems.value.filter(item => item.status === 'worsening').length,
+}))
+
 const progressReadiness = computed(() =>
   summary.value.validationCount > 1
     ? `${summary.value.validationCount} validation checks · ${summary.value.eligibleValidationCount} selection-eligible`
@@ -688,6 +813,24 @@ const progressReadiness = computed(() =>
 const runOptionLabel = (run, index) => {
   const state = run.stale ? 'interrupted' : run.status || 'unknown'
   return `${index === 0 ? 'NEWEST' : 'HISTORY'} · ${run.runId} · ${state}`
+}
+
+const trapModalFocus = (event, panel, close) => {
+  if (event.key === 'Escape') { event.preventDefault(); close(); return }
+  if (event.key !== 'Tab' || !panel) return
+  const focusable = [...panel.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled)')]
+    .filter(el => el.getClientRects().length)
+  if (!focusable.length) { event.preventDefault(); panel.focus(); return }
+  const first = focusable[0]
+  const last = focusable.at(-1)
+  if (document.activeElement === panel) {
+    event.preventDefault()
+    ;(event.shiftKey ? last : first).focus()
+  } else if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault(); last.focus()
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault(); first.focus()
+  }
 }
 
 const refreshRuns = async () => {
@@ -806,14 +949,22 @@ const refreshAuth = async () => {
   try { auth.value = await getAuthStatus() }
   catch { auth.value = { enabled: false, authenticated: false, login: null } }
 }
-const openAuth = async () => {
+const openAuth = async (target = '') => {
+  workflowOpen.value = false
   previousFocus = document.activeElement
   authMessage.value = ''
+  authTarget.value = target
   authOpen.value = true
   managedRunId.value = selectedRunId.value
   await refreshAuth()
   await nextTick()
   modalPanel.value?.focus()
+  if (target === 'upload' && auth.value.authenticated) {
+    uploadSection.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  }
+}
+const openUpload = async () => {
+  await openAuth('upload')
 }
 const closeAuth = () => {
   if (authBusy.value) return
@@ -822,21 +973,33 @@ const closeAuth = () => {
   deleteConfirmation.value = ''
   nextTick(() => previousFocus?.focus?.())
 }
-const onModalKeydown = event => {
-  if (event.key === 'Escape') { event.preventDefault(); closeAuth(); return }
-  if (event.key !== 'Tab' || !modalPanel.value) return
-  const focusable = [...modalPanel.value.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled)')]
-    .filter(el => el.getClientRects().length)
-  if (!focusable.length) { event.preventDefault(); modalPanel.value.focus(); return }
-  const first = focusable[0]
-  const last = focusable.at(-1)
-  if (document.activeElement === modalPanel.value) {
-    event.preventDefault()
-    ;(event.shiftKey ? last : first).focus()
-  } else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
-  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+const openWorkflow = async () => {
+  authOpen.value = false
+  previousFocus = document.activeElement
+  workflowCopied.value = false
+  workflowOpen.value = true
+  await nextTick()
+  workflowPanel.value?.focus()
 }
-watch(authOpen, open => document.body.classList.toggle('access-modal-visible', open))
+const closeWorkflow = () => {
+  workflowOpen.value = false
+  workflowCopied.value = false
+  nextTick(() => previousFocus?.focus?.())
+}
+const copyWorkflowCommand = async () => {
+  try {
+    await navigator.clipboard.writeText(localSetupCommand)
+    workflowCopied.value = true
+    setTimeout(() => { workflowCopied.value = false }, 1800)
+  } catch {
+    workflowCopied.value = false
+  }
+}
+const onModalKeydown = event => trapModalFocus(event, modalPanel.value, closeAuth)
+const onWorkflowKeydown = event => trapModalFocus(event, workflowPanel.value, closeWorkflow)
+watch([authOpen, workflowOpen], ([openAuthModal, openWorkflowModal]) => {
+  document.body.classList.toggle('access-modal-visible', openAuthModal || openWorkflowModal)
+})
 const onUploadFiles = async event => {
   const files = [...(event.target.files || [])]
   event.target.value = ''
@@ -890,7 +1053,7 @@ onMounted(async () => {
     authMessage.value = ({ permission: 'Your GitHub account does not have write access to this repository.',
       denied: 'GitHub did not authorize access.', cancelled: 'Sign-in was cancelled.',
       state: 'Sign-in expired or could not be verified. Please try again.',
-      setup: 'The project owner needs to configure GitHub OAuth in Cloudflare.',
+      setup: 'The project owner needs to configure GitHub sign-in in Cloudflare.',
       service: 'GitHub sign-in is temporarily unavailable.' })[result] || ''
     if (result === 'success') uploadProgress.value = 'Signed in with GitHub. You can now manage published runs.'
   }
