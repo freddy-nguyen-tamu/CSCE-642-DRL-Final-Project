@@ -1,7 +1,7 @@
 <template>
   <main class="visualizer-shell">
     <section class="hero visualizer-hero">
-      <div>
+      <div class="hero-copy">
         <p class="eyebrow">CSCEDRL reinforcement learning</p>
         <h1>Training Visualizer & Replay</h1>
         <p class="lede">
@@ -10,14 +10,16 @@
         </p>
       </div>
       <div class="hero-actions">
-        <span :class="['status', backendAvailable ? 'status-supported' : '']">
-          {{ liveConnected ? 'LIVE' : backendAvailable ? 'READY / REPLAY' : 'CONNECTING' }}
-        </span>
-        <button type="button" @click="refreshRuns">Refresh runs</button>
         <button type="button" class="account-trigger" @click="openAuth">
           <span class="account-avatar" aria-hidden="true">{{ auth.authenticated ? auth.login?.slice(0, 1)?.toUpperCase() : 'G' }}</span>
-          {{ auth.authenticated ? `@${auth.login}` : 'Manage runs' }}
+          <span class="account-label">{{ auth.authenticated ? `@${auth.login}` : 'Manage runs' }}</span>
         </button>
+        <div class="hero-utility-actions">
+          <span :class="['status', backendAvailable ? 'status-supported' : '']">
+            {{ liveConnected ? 'LIVE' : backendAvailable ? 'READY / REPLAY' : 'CONNECTING' }}
+          </span>
+          <button type="button" @click="refreshRuns">Refresh runs</button>
+        </div>
       </div>
     </section>
 
@@ -25,13 +27,15 @@
       <section ref="modalPanel" class="access-modal" role="dialog" aria-modal="true"
         aria-labelledby="access-modal-title" tabindex="-1" @keydown="onModalKeydown">
         <div class="access-modal-topbar">
-          <div class="access-modal-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-              stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 7v5c0 5.2 3.6 8.5 8 10 4.4-1.5 8-4.8 8-10V7z"/><path d="m9 12 2 2 4-4"/></svg>
+          <div class="access-modal-brand">
+            <div class="access-modal-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 7v5c0 5.2 3.6 8.5 8 10 4.4-1.5 8-4.8 8-10V7z"/><path d="m9 12 2 2 4-4"/></svg>
+            </div>
+            <p class="eyebrow access-modal-eyebrow">CSCEDRL · Research workspace</p>
           </div>
           <button type="button" class="access-modal-close" aria-label="Close dialog" @click="closeAuth">×</button>
         </div>
-        <p class="eyebrow access-modal-eyebrow">CSCEDRL · Research workspace</p>
         <h2 id="access-modal-title">{{ auth.authenticated ? 'Manage research replays' : 'Collaborator sign in' }}</h2>
         <p class="access-modal-subtitle" v-if="!auth.authenticated">
           Training results are public to view. Sign in with your GitHub account to upload or permanently delete a run.
@@ -821,12 +825,15 @@ const closeAuth = () => {
 const onModalKeydown = event => {
   if (event.key === 'Escape') { event.preventDefault(); closeAuth(); return }
   if (event.key !== 'Tab' || !modalPanel.value) return
-  const focusable = [...modalPanel.value.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled)')]
+  const focusable = [...modalPanel.value.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled)')]
     .filter(el => el.getClientRects().length)
-  if (!focusable.length) return
+  if (!focusable.length) { event.preventDefault(); modalPanel.value.focus(); return }
   const first = focusable[0]
   const last = focusable.at(-1)
-  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
+  if (document.activeElement === modalPanel.value) {
+    event.preventDefault()
+    ;(event.shiftKey ? last : first).focus()
+  } else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
 }
 watch(authOpen, open => document.body.classList.toggle('access-modal-visible', open))
