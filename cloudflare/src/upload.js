@@ -30,17 +30,20 @@ export async function githubWriter(request, fetchImpl = fetch) {
     'X-GitHub-Api-Version': '2022-11-28',
     'User-Agent': 'CSCEDRL-Worker',
   }
-  const [user, repo] = await Promise.all([
-    fetchImpl('https://api.github.com/user', { headers }),
-    fetchImpl(`https://api.github.com/repos/${GITHUB_REPO}`, { headers }),
-  ])
-  if (!user.ok || !repo.ok) return null
+  // A GitHub App user token can read /user without account permissions.
+  const user = await fetchImpl('https://api.github.com/user', { headers })
+  if (!user.ok) return null
   const identity = await user.json()
-  const permissions = (await repo.json()).permissions
-  const login = identity.login
-  if (!SAFE_LOGIN.test(login || '') || !(permissions?.push === true || permissions?.admin === true)) {
-    return null
-  }
+  const login = identity?.login
+  if (!SAFE_LOGIN.test(login || '')) return null
+
+  // This endpoint requires ONLY Metadata:read on the selected repository.
+  // It reports the collaborator's actual GitHub role, not the App's permissions.
+  const permissionUrl = `https://api.github.com/repos/${GITHUB_REPO}/collaborators/${encodeURIComponent(login)}/permission`
+  const permissionResponse = await fetchImpl(permissionUrl, { headers })
+  if (!permissionResponse.ok) return null
+  const result = await permissionResponse.json()
+  if (!['admin', 'write'].includes(result?.permission)) return null
   return login.toLowerCase()
 }
 

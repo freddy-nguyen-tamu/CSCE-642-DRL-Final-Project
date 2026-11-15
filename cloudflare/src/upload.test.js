@@ -62,9 +62,11 @@ const db = () => {
   const chunks = new Collection()
   return { collection: name => name === 'runs' ? runs : chunks, runs, chunks }
 }
-const fakeGitHub = (push, login = 'Researcher-A') => async url => Response.json(
-  url.endsWith('/user') ? { login } : { permissions: { push } },
-)
+const fakeGitHub = (push, login = 'Researcher-A') => async url => {
+  if (url.endsWith('/user')) return Response.json({ login })
+  assert.equal(url, `https://api.github.com/repos/freddy-nguyen-tamu/CSCE-642-DRL-Final-Project/collaborators/${login}/permission`)
+  return Response.json({ permission: push ? 'write' : 'read' })
+}
 const request = (path, body, { token = '', github = '', method = 'POST' } = {}) => new Request(
   `https://cscedrl.workers.dev${path}`, {
     method, headers: { 'Content-Type': 'application/json', ...(github ? { Authorization: `Bearer ${github}` } : {}), ...(token ? { 'X-Upload-Token': token } : {}) },

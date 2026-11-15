@@ -4,17 +4,20 @@ import { authorizedGithubWriter, handleAuth } from './auth.js'
 
 const base = 'https://csce-642-drl-final-project.example.workers.dev'
 const env = {
-  GITHUB_OAUTH_CLIENT_ID: 'Iv1.TEST',
-  GITHUB_OAUTH_CLIENT_SECRET: 'SECRET',
+  GITHUB_APP_CLIENT_ID: 'Iv23TEST',
+  GITHUB_APP_CLIENT_SECRET: 'SECRET',
   AUTH_SESSION_SECRET: 'this-is-a-test-secret-that-is-at-least-32-characters-long',
 }
 const fakeGitHub = async (url, options) => {
   if (url.includes('access_token')) {
-    assert.equal(JSON.parse(options.body).client_secret, env.GITHUB_OAUTH_CLIENT_SECRET)
-    return Response.json({ access_token: 'gho_test_user_token' })
+    assert.equal(JSON.parse(options.body).client_secret, env.GITHUB_APP_CLIENT_SECRET)
+    return Response.json({ access_token: 'ghu_test_user_token' })
   }
   if (url.endsWith('/user')) return Response.json({ login: 'Researcher-B' })
-  if (url.includes('/repos/')) return Response.json({ permissions: { push: true } })
+  if (url.includes('/repos/')) {
+    assert.match(url, /\/repos\/freddy-nguyen-tamu\/CSCE-642-DRL-Final-Project\/collaborators\/Researcher-B\/permission$/)
+    return Response.json({ permission: 'write' })
+  }
   throw new Error(`Unexpected API request: ${url}`)
 }
 const request = (path, headers = {}, method = 'GET') => new Request(base + path, { method, headers })
@@ -28,7 +31,7 @@ const loginStart = async () => {
   assert.equal(start.status, 302)
   const github = new URL(start.headers.get('Location'))
   assert.equal(github.origin, 'https://github.com')
-  assert.equal(github.searchParams.get('scope'), 'repo')
+  assert.equal(github.searchParams.has('scope'), false)
   assert.equal(github.searchParams.get('redirect_uri'), base + '/api/auth/callback')
   return { github, cookie: takeCookie(start, '__Host-cscedrl_oauth_state') }
 }
@@ -83,11 +86,26 @@ describe('GitHub browser OAuth login and write authorization', () => {
   it('rejects a GitHub user without repository push permissions', async () => {
     const { github, cookie } = await loginStart()
     const noPush = async (url, options) => url.includes('/repos/')
-      ? Response.json({ permissions: { pull: true, push: false } }) : fakeGitHub(url, options)
+      ? Response.json({ permission: 'read' }) : fakeGitHub(url, options)
     const result = await handleAuth(request('/api/auth/callback?state=' +
       github.searchParams.get('state') + '&code=abc', { Cookie: cookie }), env, noPush)
     assert.equal(result.headers.get('Location'), '/?auth=permission')
     assert.equal(result.headers.getSetCookie().some(value => value.startsWith('__Host-cscedrl_session=')), false)
+  })
+  it('rejects broad OAuth App tokens even if a callback succeeds', async () => {
+    const { github, cookie } = await loginStart()
+    const oldApp = async (url, options) => url.includes('access_token')
+      ? Response.json({ access_token: 'gho_legacy_scope_repo' }) : fakeGitHub(url, options)
+    const result = await handleAuth(request('/api/auth/callback?state=' +
+      github.searchParams.get('state') + '&code=abc', { Cookie: cookie }), env, oldApp)
+    assert.equal(result.headers.get('Location'), '/?auth=denied')
+    assert.equal(result.headers.getSetCookie().some(value => value.startsWith('__Host-cscedrl_session=')), false)
+  })
+  it('refuses the former OAuth App credentials when GitHub App secrets are missing', async () => {
+    const oldEnv = { GITHUB_OAUTH_CLIENT_ID: 'Ov23Old', GITHUB_OAUTH_CLIENT_SECRET: 'old',
+      AUTH_SESSION_SECRET: env.AUTH_SESSION_SECRET }
+    const response = await handleAuth(request('/api/auth/me'), oldEnv, fakeGitHub)
+    assert.equal((await response.json()).enabled, false)
   })
   it('retains CLI bearer-token compatibility without a browser cookie', async () => {
     assert.equal(await authorizedGithubWriter(request('/api/publish/start', {

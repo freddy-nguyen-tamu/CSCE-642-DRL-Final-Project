@@ -20,7 +20,7 @@ The local Java visualizer is unchanged for live training. On Cloudflare, the Wor
 
 Every collaborator publishes finished or interrupted runs using GitHub CLI identity (details below); they do not install PyMongo or configure Atlas accounts. The historical direct `publish_replays_mongodb.py` publisher is retained for backward compatibility.
 
-Cloudflare secrets: `MONGODB_URI` (a *read-only* Atlas database user), `MONGODB_WRITE_URI` (Worker-only readWrite Atlas user), `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, `AUTH_SESSION_SECRET` (at least 32 random characters). Optional `MONGODB_DATABASE=cscedrl`. `REPLAY_ACCESS_KEY` is retired and should be deleted from Cloudflare.
+Cloudflare secrets: `MONGODB_URI` (a *read-only* Atlas database user), `MONGODB_WRITE_URI` (Worker-only readWrite Atlas user), `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `AUTH_SESSION_SECRET` (at least 32 random characters). Optional `MONGODB_DATABASE=cscedrl`. `REPLAY_ACCESS_KEY` is retired and should be deleted from Cloudflare.
 
 Cloudflare connected-build settings, starting at the GitHub repository root:
 
@@ -68,28 +68,37 @@ commits, URLs or chat. The Worker accepts uploads from users with GitHub write
 access to the repository; review collaborator permissions when revoking access.
 
 
-## Browser sign-in modal (project owner: one-time GitHub setup)
+## Browser sign-in modal (project owner: one-time GitHub App setup)
 
 The site is **public for viewing**. No MongoDB user or shared viewing key is
-needed for guests. Only **upload** and **delete** require a GitHub user who has
-`push` permission on `freddy-nguyen-tamu/CSCE-642-DRL-Final-Project`.
+needed for guests. Only **upload** and **delete** require an authenticated
+GitHub user with write/admin permission on the exact repository
+`freddy-nguyen-tamu/CSCE-642-DRL-Final-Project`.
 
-1. Go to `https://github.com/settings/developers` → **OAuth Apps** → **New OAuth App**.
-2. Application name: `CSCEDRL Research Replays`.
-3. Homepage URL: `https://YOUR_WORKER.workers.dev/` (the exact deployed production URL).
-4. Authorization callback URL: `https://YOUR_WORKER.workers.dev/api/auth/callback`.
-5. Register the OAuth App, copy its **Client ID**, and generate a **Client secret**.
-6. Configure these Cloudflare Worker runtime secrets (never in the repository):
+1. Go to `https://github.com/settings/apps/new` under **GitHub Apps** (NOT OAuth Apps).
+2. Name: `CSCEDRL Research Replays` (or another available, unique name).
+3. Homepage: `https://csce-642-drl-final-project.qacer6973.workers.dev/`.
+4. Redirect URI: `https://csce-642-drl-final-project.qacer6973.workers.dev/api/auth/callback`.
+5. Enable expiring user tokens, disable **Request user authorization during installation**,
+   disable Device Flow, leave Setup URL blank and disable webhooks.
+6. Permissions: repository **Metadata: Read-only** (mandatory default) and
+   **No access** to every other repository, organization, account or enterprise permission.
+   Subscribe to no events. Installation: **Only on this account**.
+7. After creating the App, select **Install App**, choose `freddy-nguyen-tamu`,
+   and choose **Only select repositories** → `CSCE-642-DRL-Final-Project`.
+8. In GitHub App settings, copy the **Client ID** (NOT App ID) and create a
+   **Client Secret**. The Cloudflare Worker requires these runtime secrets:
 
-   - `GITHUB_OAUTH_CLIENT_ID`: GitHub OAuth App Client ID
-   - `GITHUB_OAUTH_CLIENT_SECRET`: GitHub OAuth App Client secret
+   - `GITHUB_APP_CLIENT_ID`: GitHub App client ID (usually starts with `Iv`)
+   - `GITHUB_APP_CLIENT_SECRET`: GitHub App client secret
    - `AUTH_SESSION_SECRET`: independent random string of at least 32 characters;
-     generate locally with `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`
+     **rotate this when migrating** to invalidate prior OAuth App sessions
 
    Configure with `npx wrangler secret put NAME --name csce-642-drl-final-project`
-   for each name, then deploy the Worker and check `/api/auth/me` shows
-   `"enabled":true`. Delete the obsolete `REPLAY_ACCESS_KEY` secret from
-   **Cloudflare → Worker → Settings → Variables and Secrets**.
+   for each name. Confirm `/api/auth/me` shows `"enabled":true`. Delete the
+   old `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET` and `REPLAY_ACCESS_KEY`
+   secrets from Cloudflare once the new App works. Revoke the old OAuth App
+   authorization from GitHub settings.
 
 7. Open the site as a guest and verify that the run selector works without
    signing in. Click **Manage runs** to open a centered modal, then click
@@ -106,15 +115,16 @@ needed for guests. Only **upload** and **delete** require a GitHub user who has
    ID**, and click the permanent delete control. Any current repository writer
    may delete any run. The source replay on the researcher's laptop is untouched.
 
-GitHub OAuth Apps use the `repo` scope to check private or public repository
-write permissions. GitHub may display authorization for broad repository
-access; only trust an OAuth App created by the project owner. The Worker stores
+The GitHub App authorization requests **no `repo` scope**. The Worker checks
+`GET /repos/freddy-nguyen-tamu/CSCE-642-DRL-Final-Project/collaborators/{login}/permission`,
+which GitHub documents as requiring only **Metadata: Read-only** on that repository. The Worker stores
 an encrypted GitHub token in a short-lived (`8h`) `Secure`, `HttpOnly`,
 `SameSite=Lax` cookie. Browser writes additionally require a matching origin
 and custom action header to mitigate CSRF. The Worker always checks GitHub
 permission again for each upload start or permanent deletion. CLI publishing
 continues to work with `gh auth login` and an Authorization Bearer token.
 
-For stricter least privilege, a GitHub App with repository-scoped permissions
-can replace the OAuth App in a future iteration. Do not put GitHub client
-secrets, MongoDB credentials, access tokens, or session secrets in Vue source.
+Do not put GitHub client secrets, MongoDB credentials, access tokens, or session
+secrets in Vue source. The separate optional GitHub CLI publisher uses the
+GitHub CLI credential and may have broader grants; use the browser sign-in
+modal for the narrowly scoped GitHub App flow.

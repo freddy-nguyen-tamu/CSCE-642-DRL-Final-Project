@@ -1,6 +1,6 @@
-// GitHub OAuth for browser collaborators. Repository permissions are verified
+// Repository-scoped GitHub App login. Repository permissions are verified
 // on GitHub at sign-in and again on every sensitive operation.
-// OAuth secrets and GitHub access tokens never enter frontend JavaScript.
+// GitHub App secrets and user tokens never enter frontend JavaScript.
 import { githubWriter } from './upload.js'
 
 const SESSION_COOKIE = '__Host-cscedrl_session'
@@ -56,12 +56,12 @@ const readSession = async (request, env) => {
       { name: 'AES-GCM', iv: decodeBase64url(ivValue) }, await sessionKey(env.AUTH_SESSION_SECRET), decodeBase64url(encoded),
     )
     const decoded = JSON.parse(new TextDecoder().decode(bytes))
-    return decoded.expires > Date.now() && typeof decoded.token === 'string' && decoded.token.length < 1024
+    return decoded.expires > Date.now() && typeof decoded.token === 'string' && decoded.token.startsWith('ghu_') && decoded.token.length < 1024
       ? decoded.token : null
   } catch { return null }
 }
-const authEnabled = env => Boolean(env.GITHUB_OAUTH_CLIENT_ID && env.GITHUB_OAUTH_CLIENT_SECRET
-  && env.AUTH_SESSION_SECRET?.length >= 32)
+const authEnabled = env => Boolean(env.GITHUB_APP_CLIENT_ID?.startsWith('Iv')
+  && env.GITHUB_APP_CLIENT_SECRET && env.AUTH_SESSION_SECRET?.length >= 32)
 
 // Avoid cookie-based CSRF on writes. CLI clients continue using Bearer tokens.
 const sameOriginWrite = request => {
@@ -97,14 +97,13 @@ export async function handleAuth(request, env, fetchImpl = fetch) {
     } })
   }
   if (url.pathname === '/api/auth/login' && request.method === 'GET') {
-    if (!authEnabled(env)) return json({ error: 'GitHub OAuth is not yet configured for this Worker.' }, 503)
+    if (!authEnabled(env)) return json({ error: 'Repository-scoped GitHub App login is not configured for this Worker.' }, 503)
     const rawState = base64url(randomBytes(32))
     const createdAt = Math.floor(Date.now() / 1000)
     const signature = await sign(`${rawState}.${createdAt}`, env.AUTH_SESSION_SECRET)
     const oauth = new URL('https://github.com/login/oauth/authorize')
-    oauth.searchParams.set('client_id', env.GITHUB_OAUTH_CLIENT_ID)
+    oauth.searchParams.set('client_id', env.GITHUB_APP_CLIENT_ID)
     oauth.searchParams.set('redirect_uri', callbackUrl(request))
-    oauth.searchParams.set('scope', 'repo')
     oauth.searchParams.set('state', rawState)
     oauth.searchParams.set('allow_signup', 'false')
     return redirect(oauth.href, [cookie(STATE_COOKIE, `${rawState}.${createdAt}.${signature}`, STATE_SECONDS)])
@@ -126,12 +125,13 @@ export async function handleAuth(request, env, fetchImpl = fetch) {
     try {
       const exchange = await fetchImpl('https://github.com/login/oauth/access_token', {
         method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'CSCEDRL-Worker' },
-        body: JSON.stringify({ client_id: env.GITHUB_OAUTH_CLIENT_ID, client_secret: env.GITHUB_OAUTH_CLIENT_SECRET,
+        body: JSON.stringify({ client_id: env.GITHUB_APP_CLIENT_ID, client_secret: env.GITHUB_APP_CLIENT_SECRET,
           code, redirect_uri: callbackUrl(request) }),
       })
       if (!exchange.ok) return fail('service')
       const data = await exchange.json()
-      if (typeof data.access_token !== 'string') return fail('denied')
+      // GitHub App user tokens start with ghu_. Reject tokens from the retired OAuth App.
+      if (typeof data.access_token !== 'string' || !data.access_token.startsWith('ghu_')) return fail('denied')
       const login = await githubWriter(new Request(request.url, { headers: {
         Authorization: `Bearer ${data.access_token}`,
       } }), fetchImpl)
