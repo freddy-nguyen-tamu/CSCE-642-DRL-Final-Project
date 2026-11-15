@@ -2,6 +2,7 @@
   <main class="visualizer-shell">
     <section class="hero visualizer-hero">
       <div class="hero-copy">
+        <img class="hero-app-mark" src="/favicon-192x192.png" alt="" aria-hidden="true" width="72" height="72" />
         <p class="eyebrow">CSCEDRL reinforcement learning</p>
         <h1>Training Visualizer & Replay</h1>
         <p class="lede">Improve PPO, SAC, TD3.</p>
@@ -30,7 +31,8 @@
         <div class="access-modal-topbar">
           <div class="access-modal-brand">
             <div class="access-modal-mark" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><path d="M12 .8A11.2 11.2 0 0 0 8.46 22.62c.56.1.77-.24.77-.54v-2.09c-3.13.68-3.79-1.33-3.79-1.33-.52-1.32-1.26-1.67-1.26-1.67-1.03-.71.08-.69.08-.69 1.14.08 1.74 1.18 1.74 1.18 1.02 1.74 2.67 1.24 3.32.95.1-.73.4-1.24.72-1.53-2.5-.29-5.12-1.25-5.12-5.54 0-1.22.43-2.22 1.15-3.01-.12-.29-.5-1.43.11-2.98 0 0 .94-.3 3.08 1.15a10.7 10.7 0 0 1 5.61 0c2.14-1.45 3.07-1.15 3.07-1.15.62 1.55.24 2.69.12 2.98.72.79 1.15 1.79 1.15 3.01 0 4.3-2.63 5.24-5.13 5.52.41.35.77 1.02.77 2.05v3.02c0 .3.2.65.78.54A11.2 11.2 0 0 0 12 .8Z"/></svg>
+              <img v-if="auth.authenticated" class="access-app-mark" src="/favicon-192x192.png" alt="" width="40" height="40" />
+              <svg v-else viewBox="0 0 24 24" fill="currentColor" width="20" height="20"><path d="M12 .8A11.2 11.2 0 0 0 8.46 22.62c.56.1.77-.24.77-.54v-2.09c-3.13.68-3.79-1.33-3.79-1.33-.52-1.32-1.26-1.67-1.26-1.67-1.03-.71.08-.69.08-.69 1.14.08 1.74 1.18 1.74 1.18 1.02 1.74 2.67 1.24 3.32.95.1-.73.4-1.24.72-1.53-2.5-.29-5.12-1.25-5.12-5.54 0-1.22.43-2.22 1.15-3.01-.12-.29-.5-1.43.11-2.98 0 0 .94-.3 3.08 1.15a10.7 10.7 0 0 1 5.61 0c2.14-1.45 3.07-1.15 3.07-1.15.62 1.55.24 2.69.12 2.98.72.79 1.15 1.79 1.15 3.01 0 4.3-2.63 5.24-5.13 5.52.41.35.77 1.02.77 2.05v3.02c0 .3.2.65.78.54A11.2 11.2 0 0 0 12 .8Z"/></svg>
             </div>
             <p class="eyebrow access-modal-eyebrow">CSCEDRL · Research workspace</p>
           </div>
@@ -126,80 +128,72 @@
       </section>
     </div>
 
-    <section class="panel trend-overview-panel" aria-label="Training performance overview">
-      <div class="trend-overview-heading">
-        <div class="trend-overview-title">
-          <h2>Metrics at a glance</h2>
-          <span class="trend-overview-context">{{ selectedRunId ? contextLabel : 'Choose a run from the right sidebar' }}</span>
-        </div>
-        <div v-if="selectedRunId" class="trend-overview-totals" aria-label="Trend counts">
-          <span class="trend-overview-total trend-negative">{{ overviewCounts.worsening }} worsening</span>
-          <span class="trend-overview-total trend-positive">{{ overviewCounts.improving }} improving</span>
-        </div>
-      </div>
-      <div class="trend-overview-strip" role="region" aria-label="Recorded metrics, worsening first" tabindex="0">
-        <article v-for="item in overviewItems" :key="item.id"
-          :class="['trend-overview-tile', statusClass(item.status), { 'trend-overview-highlight': item.highlight }]"
-          :title="item.title">
-          <span class="trend-overview-label">{{ item.label }}</span>
-          <strong class="trend-overview-value">{{ item.value }}</strong>
-          <small class="trend-overview-direction">{{ item.statusLabel }}</small>
-        </article>
-        <p v-if="!overviewItems.length" class="trend-overview-empty">Choose a saved run to view metric trends.</p>
+    <section class="panel run-toolbar-panel" aria-label="Saved replay navigation">
+      <label class="run-toolbar-select">
+        <span>Saved experiment run</span>
+        <select v-model="selectedRunId" @change="selectRun(selectedRunId)">
+          <option value="">Select a run</option>
+          <option v-for="(run, index) in runs" :key="run.runId" :value="run.runId">
+            {{ runOptionLabel(run, index) }}
+          </option>
+        </select>
+      </label>
+      <button type="button" class="run-toolbar-playback"
+        :disabled="!events.length" :aria-label="isPlaying ? 'Pause replay' : 'Play replay'"
+        :aria-pressed="isPlaying" aria-keyshortcuts="Space"
+        :title="isPlaying ? 'Pause replay (Space)' : 'Play replay (Space)'"
+        @click="toggleReplay">
+        <svg v-if="isPlaying" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
+          <rect x="6" y="4" width="4.5" height="16" rx="1"/>
+          <rect x="13.5" y="4" width="4.5" height="16" rx="1"/>
+        </svg>
+        <svg v-else aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M7 3.5a1.3 1.3 0 0 1 1.98-1.1l12.03 8.5a1.35 1.35 0 0 1 0 2.2l-12.03 8.5A1.3 1.3 0 0 1 7 20.5Z"/>
+        </svg>
+        <span>{{ isPlaying ? 'Pause' : 'Play' }}</span>
+      </button>
+      <div class="run-toolbar-timestep" aria-live="polite" aria-label="Current replay timestep">
+        <span class="run-toolbar-clock" aria-hidden="true">🕒</span>
+        <span class="run-toolbar-timestep-label">Timestep</span>
+        <strong>{{ formatInteger(currentEvent?.timestep ?? selectedRun?.currentTimestep) }}</strong>
       </div>
     </section>
+    <p v-if="errorMessage" class="run-toolbar-feedback error-message" role="alert">{{ errorMessage }}</p>
+    <p v-else-if="backendAvailable && !runs.length" class="run-toolbar-feedback integration-message">
+      No published runs yet. Log in to upload a local training run.
+    </p>
 
     <button type="button" :class="['run-sidebar-toggle', { 'run-sidebar-toggle-open': sidebarOpen }]"
-      :aria-label="sidebarOpen ? 'Close experiment sidebar' : 'Open experiment sidebar'"
+      :aria-label="sidebarOpen ? 'Close metrics sidebar' : 'Open metrics sidebar'"
       :aria-expanded="sidebarOpen" aria-controls="run-sidebar"
-      :title="sidebarOpen ? 'Hide run selection' : 'Choose a run'" @click="sidebarOpen = !sidebarOpen">
+      :title="sidebarOpen ? 'Hide metric trends' : 'Show metric trends'" @click="sidebarOpen = !sidebarOpen">
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
         stroke-linecap="round" stroke-linejoin="round">
         <path :d="sidebarOpen ? 'm9 5 7 7-7 7' : 'm15 5-7 7 7 7'" />
       </svg>
     </button>
     <div v-if="sidebarOpen" class="run-sidebar-scrim" aria-hidden="true" @click="sidebarOpen = false"></div>
-    <aside id="run-sidebar" v-if="sidebarOpen" class="run-sidebar" aria-label="Experiment selection and details" @keydown.esc="sidebarOpen = false">
+    <aside v-if="sidebarOpen" id="run-sidebar" class="run-sidebar" aria-label="All recorded metric trends" @keydown.esc="sidebarOpen = false">
       <div class="run-sidebar-heading">
-        <p class="eyebrow">Research replays</p>
-        <h2>Experiment selection</h2>
+        <p class="eyebrow">Training results</p>
+        <h2>Metrics at a glance</h2>
+        <p v-if="selectedRunId" class="run-sidebar-context">{{ contextLabel }}</p>
+        <div v-if="selectedRunId" class="trend-overview-totals" aria-label="Trend counts">
+          <span class="trend-overview-total trend-negative">{{ overviewCounts.worsening }} worsening</span>
+          <span class="trend-overview-total trend-positive">{{ overviewCounts.improving }} improving</span>
+        </div>
       </div>
       <div class="run-sidebar-content">
-        <label class="run-sidebar-select">
-          <span>Saved experiment run</span>
-          <select v-model="selectedRunId" @change="selectRun(selectedRunId); sidebarOpen = false">
-            <option value="">Select a run</option>
-            <option v-for="(run, index) in runs" :key="run.runId" :value="run.runId">
-              {{ runOptionLabel(run, index) }}
-            </option>
-          </select>
-        </label>
-        <div class="run-sidebar-readouts">
-          <div class="control-readout">
-            <span>Profile</span>
-            <strong>{{ selectedRun?.profile || artifacts?.runManifest?.profile || '—' }}</strong>
-          </div>
-          <div class="control-readout">
-            <span>Phase</span>
-            <strong>{{ currentEvent?.phase || selectedRun?.currentPhase || '—' }}</strong>
-          </div>
-          <div class="control-readout">
-            <span>Algorithm / seed</span>
-            <strong>{{ contextLabel }}</strong>
-          </div>
-          <div class="control-readout">
-            <span>Timestep</span>
-            <strong>{{ formatInteger(currentEvent?.timestep ?? selectedRun?.currentTimestep) }}</strong>
-          </div>
+        <div class="trend-overview-strip" role="region" aria-label="Recorded metrics, worsening first" tabindex="0">
+          <article v-for="item in overviewItems" :key="item.id"
+            :class="['trend-overview-tile', statusClass(item.status), { 'trend-overview-highlight': item.highlight }]"
+            :title="item.title">
+            <span class="trend-overview-label">{{ item.label }}</span>
+            <strong class="trend-overview-value">{{ item.value }}</strong>
+            <small class="trend-overview-direction">{{ item.statusLabel }}</small>
+          </article>
+          <p v-if="!overviewItems.length" class="trend-overview-empty">Select a saved run above to inspect its metrics.</p>
         </div>
-        <p v-if="errorMessage" class="error-message" role="alert">{{ errorMessage }}</p>
-        <p v-else-if="backendAvailable && !runs.length" class="integration-message">
-          No published runs yet. Log in to upload a local training run.
-        </p>
-        <p v-else-if="backendAvailable && !selectedRunId && runs.length" class="run-history-note">
-          {{ runs.length }} saved runs. Choose an experiment to inspect.
-        </p>
-        <button type="button" class="run-sidebar-refresh" @click="refreshRuns">Refresh runs</button>
       </div>
     </aside>
 
@@ -936,6 +930,22 @@ const jumpToLive = () => {
   frameIndex.value = Math.max(events.value.length - 1, 0)
 }
 
+// Space toggles replay only when the page itself is being read.
+// Let focused buttons, inputs, selects, editable content and dialogs use Space normally.
+const onReplaySpace = (event) => {
+  if (event.code !== 'Space' && event.key !== ' ') return
+  if (event.repeat || event.isComposing || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  if (!events.value.length || authOpen.value || workflowOpen.value) return
+  const target = event.target
+  if (target instanceof Element && target.closest(
+    'button, a[href], input, select, textarea, summary, [contenteditable], '
+    + '[role="button"], [role="textbox"], [role="combobox"], [role="slider"], '
+    + '[role="dialog"], [aria-modal="true"], [data-disable-replay-hotkeys]',
+  )) return
+  event.preventDefault()
+  toggleReplay()
+}
+
 watch(playbackSpeed, () => {
   if (isPlaying.value) {
     pauseReplay()
@@ -1044,6 +1054,7 @@ const signOut = async () => {
 
 
 onMounted(async () => {
+  document.addEventListener('keydown', onReplaySpace)
   await refreshAuth()
   const params = new URLSearchParams(window.location.search)
   const result = params.get('auth')
@@ -1061,6 +1072,7 @@ onMounted(async () => {
   if (liveMode) runRefreshTimer = setInterval(refreshRuns, 3000)
 })
 onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onReplaySpace)
   document.body.classList.remove('access-modal-visible')
   closeStream()
   pauseReplay()

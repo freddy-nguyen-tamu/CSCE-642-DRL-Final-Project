@@ -120,7 +120,14 @@ def test_visualizer_makes_learning_change_and_run_history_obvious() -> None:
     assert "Improvement since this seed started" in app
     assert "Validation Sharpe improvement" in app
     assert "Reward trend improvement" in app
-    assert "saved runs" in app
+    # The compact toolbar replaces the legacy "saved runs" helper sentence.
+    # Verify the actual run picker and replay controls remain available.
+    assert "Saved experiment run" in app
+    assert 'v-model="selectedRunId"' in app
+    assert "run-toolbar-panel" in app
+    assert "run-toolbar-playback" in app
+    assert "onReplaySpace" in app
+    assert "run-sidebar" in app
     assert "changeSeriesByContext" in replay
     assert "telemetry_freq: 250" in config
     assert "queue.Queue" in telemetry
@@ -143,3 +150,4 @@ def test_visualizer_labels_every_graph_and_recorded_metric_with_trend_state() ->
     assert "trend-badge" in chart
     assert "light-dark(#137333" in styles
     assert "light-dark(#b42318" in styles
+
