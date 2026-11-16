@@ -10,6 +10,8 @@ def calculate_reward(
     drawdown: float,
     turnover_penalty: float,
     drawdown_penalty: float,
+    drawdown_increase: float | None = None,
+    downside_penalty: float = 0.0,
 ) -> float:
     """Reward growth and penalize excessive risk."""
     numeric_values = [
@@ -19,7 +21,10 @@ def calculate_reward(
         drawdown,
         turnover_penalty,
         drawdown_penalty,
+        downside_penalty,
     ]
+    if drawdown_increase is not None:
+        numeric_values.append(drawdown_increase)
 
     if not all(
         math.isfinite(value)
@@ -55,9 +60,11 @@ def calculate_reward(
         )
 
     if drawdown_penalty < 0.0:
-        raise ValueError(
-            "Drawdown penalty must be nonnegative"
-        )
+        raise ValueError("Drawdown penalty must be nonnegative")
+    if downside_penalty < 0.0:
+        raise ValueError("Downside penalty must be nonnegative")
+    if drawdown_increase is not None and drawdown_increase < 0.0:
+        raise ValueError("Drawdown increase must be nonnegative")
 
     log_return = math.log(
         current_value / previous_value
@@ -66,5 +73,8 @@ def calculate_reward(
     return float(
         log_return
         - turnover_penalty * turnover
-        - drawdown_penalty * drawdown
+        - drawdown_penalty * (
+            drawdown if drawdown_increase is None else drawdown_increase
+        )
+        - downside_penalty * max(0.0, -log_return)
     )

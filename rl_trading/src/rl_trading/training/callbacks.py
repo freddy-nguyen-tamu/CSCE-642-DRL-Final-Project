@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 from collections import deque
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 import numpy as np
 import pandas as pd
@@ -11,6 +11,7 @@ from stable_baselines3.common.callbacks import BaseCallback
 
 from rl_trading.evaluation.backtest import run_agent_backtest
 from rl_trading.evaluation.metrics import calculate_metrics
+from rl_trading.evaluation.robust_validation import score_validation_windows
 from rl_trading.telemetry.events import TrainingEventRecorder
 
 
@@ -152,13 +153,14 @@ class ValidationSharpeCallback(BaseCallback):
     def __init__(
         self,
         agent_wrapper: Any,
-        validation_env_factory: Callable[[], Any],
+        validation_env_factory: Callable[[], Any] | Sequence[tuple[str, Callable[[], Any], float]],
         *,
         eval_freq: int,
         min_timesteps: int,
         patience_evals: int,
         min_improvement: float,
         output_dir: Path,
+        stop_on_plateau: bool = False,
         recorder: TrainingEventRecorder | None = None,
         phase: str = "development",
         algorithm: str | None = None,
@@ -177,11 +179,25 @@ class ValidationSharpeCallback(BaseCallback):
             raise ValueError("min_improvement must be nonnegative")
 
         self.wrapper = agent_wrapper
-        self.validation_env_factory = validation_env_factory
+        if callable(validation_env_factory):
+            self.validation_windows = [("validation", validation_env_factory, None)]
+        else:
+            self.validation_windows = list(validation_env_factory)
+        if not self.validation_windows:
+            raise ValueError("At least one validation window is required")
+        for label, factory, benchmark in self.validation_windows:
+            if not str(label) or not callable(factory):
+                raise ValueError("Invalid validation window factory")
+            if len(self.validation_windows) > 1 and (benchmark is None or not math.isfinite(float(benchmark))):
+                raise ValueError("SPY benchmark required for multi-window validation")
         self.eval_freq = int(eval_freq)
         self.min_timesteps = int(min_timesteps)
         self.patience_evals = int(patience_evals)
         self.min_improvement = float(min_improvement)
+        if not isinstance(stop_on_plateau, bool):
+            raise TypeError("stop_on_plateau must be a bool")
+        self.stop_on_plateau = stop_on_plateau
+        self.stopped_on_plateau = False
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.recorder = recorder
@@ -191,6 +207,7 @@ class ValidationSharpeCallback(BaseCallback):
 
         self.records: list[dict[str, object]] = []
         self.best_sharpe = float("-inf")
+        self.best_score = float("-inf")
         self.best_timestep: int | None = None
         self.no_improve_evals = 0
         self.plateau_active = False
@@ -207,24 +224,41 @@ class ValidationSharpeCallback(BaseCallback):
             return True
 
         self.wrapper.model = self.model
-        validation_history = run_agent_backtest(
-            self.wrapper,
-            self.validation_env_factory(),
-            strategy_name="validation",
-        )
-        validation_metrics = calculate_metrics(validation_history)
-        sharpe = float(validation_metrics["sharpe_ratio"])
-        eligible = self.num_timesteps >= self.min_timesteps
-        finite_sharpe = math.isfinite(sharpe)
-
-        improved = False
-        if eligible and finite_sharpe:
-            improved = (
-                self.best_timestep is None
-                or sharpe > self.best_sharpe + self.min_improvement
+        fold_details = []
+        fold_metrics = []
+        benchmarks = []
+        for label, factory, benchmark in self.validation_windows:
+            history = run_agent_backtest(
+                self.wrapper, factory(), strategy_name=f"validation_{label}"
             )
+            metrics = calculate_metrics(history)
+            fold_details.append({
+                "window": label,
+                "sharpe_ratio": _finite_number(metrics.get("sharpe_ratio")),
+                "total_return": _finite_number(metrics.get("total_return")),
+                "maximum_drawdown": _finite_number(metrics.get("maximum_drawdown")),
+                "turnover": _finite_number(metrics.get("turnover")),
+                "spy_total_return": benchmark,
+            })
+            fold_metrics.append(metrics)
+            benchmarks.append(benchmark)
+
+        try:
+            combined = score_validation_windows(fold_metrics, benchmarks)
+        except (ValueError, KeyError, TypeError):
+            combined = {}
+        score = float(combined.get("validation_score", float("nan")))
+        sharpe = float(combined.get("sharpe_ratio", float("nan")))
+        eligible = self.num_timesteps >= self.min_timesteps
+        finite_sharpe = math.isfinite(score)
+
+        improved = bool(
+            eligible and finite_sharpe
+            and (self.best_timestep is None or score > self.best_score + self.min_improvement)
+        )
 
         if improved:
+            self.best_score = score
             self.best_sharpe = sharpe
             self.best_timestep = int(self.num_timesteps)
             self.no_improve_evals = 0
@@ -236,11 +270,14 @@ class ValidationSharpeCallback(BaseCallback):
         record = {
             "timestep": int(self.num_timesteps),
             "sharpe_ratio": sharpe if finite_sharpe else None,
-            "total_return": _finite_number(validation_metrics.get("total_return")),
-            "maximum_drawdown": _finite_number(
-                validation_metrics.get("maximum_drawdown")
-            ),
-            "turnover": _finite_number(validation_metrics.get("turnover")),
+            "validation_score": score if finite_sharpe else None,
+            "total_return": combined.get("total_return"),
+            "worst_window_sharpe": combined.get("worst_window_sharpe"),
+            "worst_window_return": combined.get("worst_window_return"),
+            "mean_excess_return_vs_spy": combined.get("mean_excess_return_vs_spy"),
+            "maximum_drawdown": combined.get("maximum_drawdown"),
+            "turnover": combined.get("turnover"),
+            "validation_windows": fold_details,
             "eligible_for_stopping": bool(eligible),
             "improved": bool(improved),
             "no_improve_evals": int(self.no_improve_evals),
@@ -263,10 +300,9 @@ class ValidationSharpeCallback(BaseCallback):
             and self.no_improve_evals >= self.patience_evals
             and not self.plateau_active
         ):
-            # A plateau is useful evidence, but it is not a fatal condition.
-            # Continue to the configured training budget so a temporarily worse
-            # policy has a chance to recover; model selection still uses the
-            # best validation checkpoint rather than the final weights.
+            # Always keep the best saved checkpoint. Optional early stopping
+            # prevents further drifting away from an already-good policy.
+            # The research profile can still run the entire budget.
             self.plateau_active = True
             self.plateau_ever_detected = True
             if self.recorder is not None:
@@ -282,7 +318,13 @@ class ValidationSharpeCallback(BaseCallback):
                         if math.isfinite(self.best_sharpe)
                         else None
                     ),
-                    training_continues=True,
+                    best_validation_score=(
+                        self.best_score if math.isfinite(self.best_score) else None
+                    ),
+                    training_continues=not self.stop_on_plateau,
                 )
+            if self.stop_on_plateau:
+                self.stopped_on_plateau = True
+                return False
 
         return True

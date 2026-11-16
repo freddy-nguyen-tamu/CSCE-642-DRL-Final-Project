@@ -27,17 +27,42 @@ outperformance_requirements:
   require_positive_excess_return_ci: true
 
 profiles:
+  # Fast, repeated diagnostics; never opens the frozen 2025-2026 test data.
+  quick:
+    agents: [ppo]
+    seeds: [7, 42]
+    development_only: true
+    training_episode_bars: 252
+    validation_early_stop: true
+    validation_window_months: 6
+    validation_min_bars_per_window: 60
+    max_training_timesteps: 30000
+    validation_eval_freq: 5000
+    validation_min_timesteps: 5000
+    validation_patience_evals: 3
+    validation_min_sharpe_improvement: 0.01
+    telemetry_freq: 250
+    cpu_threads: 4
+    bootstrap_samples: 2000
   laptop:
+    validation_window_months: 6
+    validation_min_bars_per_window: 60
+    # Varied one-year training regimes instead of repeatedly replaying 2016-22.
+    training_episode_bars: 252
+    # Preserve the best validation checkpoint and stop repeated regression.
+    validation_early_stop: true
     seeds: [7, 42, 100]
     max_training_timesteps: 120000
     validation_eval_freq: 5000
     validation_min_timesteps: 5000
-    validation_patience_evals: 8
+    validation_patience_evals: 5
     validation_min_sharpe_improvement: 0.01
     telemetry_freq: 250
     cpu_threads: 4
     bootstrap_samples: 2000
   research:
+    validation_window_months: 12
+    validation_min_bars_per_window: 120
     seeds: [1, 7, 21, 42, 100]
     max_training_timesteps: 1000000
     validation_eval_freq: 10000

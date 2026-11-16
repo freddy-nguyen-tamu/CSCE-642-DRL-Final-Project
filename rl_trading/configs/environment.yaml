@@ -10,6 +10,12 @@ rebalance_frequency: weekly  # every five trading bars; daily decisions still ob
 reward_type: log_return
 turnover_penalty: 0.002
 drawdown_penalty: 0.001
+# Penalize a newly worsening drawdown, not an old drawdown every day.
+drawdown_penalty_mode: increase
+# Risk aversion is applied only to negative daily log returns.
+downside_penalty: 0.05
+# Market volatility and realized portfolio downside risk (both causal).
+include_risk_state: true
 action_softmax_temperature: 0.6
 benchmark_symbol: SPY
 feature_columns:

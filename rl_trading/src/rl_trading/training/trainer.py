@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 from stable_baselines3.common.callbacks import CallbackList
 
@@ -35,7 +35,7 @@ def train_agent(
 def train_with_validation(
     agent: Any,
     training_env: Any,
-    validation_env_factory: Callable[[], Any],
+    validation_env_factory: Callable[[], Any] | Sequence[tuple[str, Callable[[], Any], float]],
     seed: int,
     *,
     max_timesteps: int,
@@ -44,6 +44,7 @@ def train_with_validation(
     patience_evals: int,
     min_improvement: float,
     output_dir: Path,
+    stop_on_plateau: bool = False,
     recorder: TrainingEventRecorder | None = None,
     phase: str = "development",
     algorithm: str = "agent",
@@ -68,6 +69,7 @@ def train_with_validation(
         patience_evals=patience_evals,
         min_improvement=min_improvement,
         output_dir=output_dir,
+        stop_on_plateau=stop_on_plateau,
         recorder=recorder,
         phase=phase,
         algorithm=algorithm,
@@ -115,11 +117,17 @@ def train_with_validation(
         "best_validation_sharpe": float(
             validation_callback.best_sharpe
         ),
+        "best_validation_score": float(validation_callback.best_score),
+        "validation_window_count": len(validation_callback.validation_windows),
         "stopped_at": model_timesteps,
         "stop_reason": (
-            "max_training_budget"
-            if model_timesteps >= int(max_timesteps)
-            else "external_stop"
+            "validation_plateau"
+            if validation_callback.stopped_on_plateau
+            else (
+                "max_training_budget"
+                if model_timesteps >= int(max_timesteps)
+                else "external_stop"
+            )
         ),
         "validation_plateau_observed": bool(
             validation_callback.plateau_ever_detected

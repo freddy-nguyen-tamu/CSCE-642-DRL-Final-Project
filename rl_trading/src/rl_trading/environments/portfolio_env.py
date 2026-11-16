@@ -167,6 +167,15 @@ class PortfolioEnv(gym.Env):
                 0.0,
             )
         )
+        self.downside_penalty = float(config.get("downside_penalty", 0.0))
+        self.drawdown_penalty_mode = str(config.get("drawdown_penalty_mode", "level"))
+        if self.drawdown_penalty_mode not in {"level", "increase"}:
+            raise ValueError("drawdown_penalty_mode must be level or increase")
+        if not np.isfinite(self.downside_penalty) or self.downside_penalty < 0:
+            raise ValueError("downside_penalty must be finite and nonnegative")
+        self.include_risk_state = config.get("include_risk_state", False)
+        if not isinstance(self.include_risk_state, bool):
+            raise ValueError("include_risk_state must be a boolean")
 
         self.action_softmax_temperature = float(
             config.get("action_softmax_temperature", 1.0)
@@ -192,6 +201,18 @@ class PortfolioEnv(gym.Env):
             self.rebalance_every_bars = cadence
         else:
             raise ValueError("rebalance_frequency must be daily, weekly, monthly, or a positive bar count")
+        # Training-only random contiguous windows prevent the policy from
+        # memorizing one fixed 2016-2022 trajectory. Validation/test environments
+        # retain the original full-history, deterministic protocol.
+        window = config.get("training_episode_bars", 0)
+        if isinstance(window, bool) or not isinstance(window, int) or window < 0:
+            raise ValueError("training_episode_bars must be a nonnegative integer")
+        if window == 1:
+            raise ValueError("training_episode_bars must be zero or at least two")
+        self.training_episode_bars = window
+        self._episode_start_index = 0
+        self._episode_end_index = len(self.timestamps) - 1
+
         self.benchmark_symbol = str(config.get("benchmark_symbol", "SPY"))
         if self.benchmark_symbol not in self.symbols:
             raise ValueError(f"Unknown benchmark symbol: {self.benchmark_symbol}")
@@ -238,6 +259,7 @@ class PortfolioEnv(gym.Env):
         observation_size = (
             self._features.shape[1]
             + self.asset_count
+            + (2 if self.include_risk_state else 0)
             + 3  # next-order readiness, cash ratio, drawdown
         )
 
@@ -279,6 +301,7 @@ class PortfolioEnv(gym.Env):
             [
                 feature_low,
                 weight_low,
+                np.zeros(2 if self.include_risk_state else 0, dtype=np.float32),
                 portfolio_state_low,
             ]
         )
@@ -287,6 +310,7 @@ class PortfolioEnv(gym.Env):
             [
                 feature_high,
                 weight_high,
+                np.ones(2 if self.include_risk_state else 0, dtype=np.float32),
                 portfolio_state_high,
             ]
         )
@@ -331,6 +355,7 @@ class PortfolioEnv(gym.Env):
         self.peak_value = self.initial_cash
         self.drawdown = 0.0
         self._terminated = False
+        self._recent_portfolio_log_returns: list[float] = []
 
     def _pivot(
         self,
@@ -365,6 +390,21 @@ class PortfolioEnv(gym.Env):
             self._close[self._index],
         )
 
+    def _risk_state(self) -> np.ndarray:
+        # Both features use only observations available at the current close.
+        benchmark_close = self._close[:self._index + 1, self._benchmark_index]
+        recent = benchmark_close[-21:]
+        if len(recent) < 3:
+            market_vol = 0.0
+        else:
+            changes = np.diff(np.log(recent))
+            market_vol = float(np.std(changes))
+        portfolio_losses = np.minimum(
+            np.array(self._recent_portfolio_log_returns[-20:], dtype=float), 0.0
+        )
+        downside = float(np.sqrt(np.mean(portfolio_losses ** 2))) if len(portfolio_losses) else 0.0
+        return np.clip([market_vol / 0.06, downside / 0.06], 0, 1).astype(np.float32)
+
     def _build_observation(self) -> np.ndarray:
         portfolio_value = self._portfolio_value_at_close()
 
@@ -378,9 +418,11 @@ class PortfolioEnv(gym.Env):
             [
                 self._features[self._index],
                 self.current_weights,
+                self._risk_state() if self.include_risk_state else np.empty(0),
                 np.array(
                     [
-                        1.0 - (self._index % self.rebalance_every_bars)
+                        1.0 - ((self._index - self._episode_start_index)
+                               % self.rebalance_every_bars)
                         / self.rebalance_every_bars,
                         cash_ratio,
                         self.drawdown,
@@ -404,7 +446,22 @@ class PortfolioEnv(gym.Env):
             seed=seed,
         )
 
-        self._index = 0
+        # Draw training episodes from different historical regimes. All
+        # features remain causal and the held-out data is never consulted.
+        last = len(self.timestamps) - 1
+        if self.training_episode_bars and self.training_episode_bars < last:
+            latest_start = last - self.training_episode_bars
+            self._episode_start_index = int(
+                self.np_random.integers(0, latest_start + 1)
+            )
+            self._episode_end_index = (
+                self._episode_start_index + self.training_episode_bars
+            )
+        else:
+            self._episode_start_index = 0
+            self._episode_end_index = last
+
+        self._index = self._episode_start_index
         self.cash = self.initial_cash
         self.holdings = np.zeros(
             self.asset_count,
@@ -417,6 +474,7 @@ class PortfolioEnv(gym.Env):
         self.peak_value = self.initial_cash
         self.drawdown = 0.0
         self._terminated = False
+        self._recent_portfolio_log_returns = []
 
         observation = self._build_observation()
 
@@ -483,7 +541,10 @@ class PortfolioEnv(gym.Env):
             self.holdings * raw_execution_prices / raw_pretrade_value,
             self.cash / raw_pretrade_value,
         ]
-        schedule_due = (next_index - 1) % self.rebalance_every_bars == 0
+        schedule_due = (
+            (next_index - self._episode_start_index - 1)
+            % self.rebalance_every_bars == 0
+        )
         drift = float(np.max(np.abs(full_target_weights - current_allocation)))
         rebalance_executed = bool(schedule_due and drift > self.min_trade_weight)
 
@@ -536,6 +597,10 @@ class PortfolioEnv(gym.Env):
 
         current_value = self._portfolio_value_at_close()
 
+        previous_drawdown = self.drawdown
+        self._recent_portfolio_log_returns.append(float(np.log(current_value / previous_value)))
+        if len(self._recent_portfolio_log_returns) > 20:
+            self._recent_portfolio_log_returns.pop(0)
         self.peak_value = max(
             self.peak_value,
             current_value,
@@ -570,12 +635,14 @@ class PortfolioEnv(gym.Env):
             drawdown=self.drawdown,
             turnover_penalty=self.turnover_penalty,
             drawdown_penalty=self.drawdown_penalty,
+            drawdown_increase=(
+                max(0.0, self.drawdown - previous_drawdown)
+                if self.drawdown_penalty_mode == "increase" else None
+            ),
+            downside_penalty=self.downside_penalty,
         )
 
-        self._terminated = (
-            self._index
-            == len(self.timestamps) - 1
-        )
+        self._terminated = self._index >= self._episode_end_index
 
         observation = self._build_observation()
 
