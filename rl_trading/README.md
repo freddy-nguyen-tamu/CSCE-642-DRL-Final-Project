@@ -4,6 +4,49 @@ This project asks a simple question: can reinforcement learning learn a useful E
 
 It trains PPO, SAC, and TD3, compares them with SPY buy-and-hold, equal weight, momentum, mean variance, and risk parity, and keeps the final 2025–Aug 2026 test frozen until model selection is finished.
 
+## Compare PPO rewards on validation data
+
+From the repository root, install the dependencies and run the synthetic
+acceptance check in Python 3.12:
+
+```bash
+python3.12 -m venv rl_trading/.venv
+source rl_trading/.venv/bin/activate
+python -m pip install -r rl_trading/requirements.txt
+python -m pytest rl_trading/tests/test_ppo_validation.py -q
+```
+
+The test runs actual PPO on synthetic data, repeats the run with the same seed,
+and checks that opening either final-stage dataset would fail the test.
+
+For a historical development run, set the Alpaca and FRED keys using
+`rl_trading/.env.example` and prepare a fresh dataset directory:
+
+```bash
+python rl_trading/scripts/prepare_ppo_validation_data.py \
+  --output-dir rl_trading/data/processed/ppo-development
+python rl_trading/scripts/run_ppo_validation.py \
+  --run-id ppo-dev-001 --profile laptop \
+  --dataset-dir rl_trading/data/processed/ppo-development
+```
+
+Preparation ends at the validation cutoff, December 31, 2024. The launcher
+reads only `development_train.csv` and `development_validation.csv`, and exits
+after validation. Reuse the same prepared directory to repeat the study.
+The four runs per seed differ only in their reward penalties
+(`0` or `0.001` for each of turnover and drawdown). The laptop profile
+uses seeds `7`, `42`, and `100`. Use `--profile smoke` for a short wiring
+check with one seed. Smoke results do not provide research evidence.
+
+Under `rl_trading/results/ppo_validation/<run-id>/`, `manifest.json` records
+the input hashes, settings, software versions, and run status.
+`validation_summary.csv` reports the selected checkpoint's net return, Sharpe,
+maximum drawdown, and turnover for each condition and seed. Each pair also
+has a validation curve, daily history, and PPO checkpoint. The trainer selects
+checkpoints by validation Sharpe and records the requested and actual
+training budgets. PPO finishes its current rollout, so the actual step count
+can exceed the requested budget. Use a fresh run ID to preserve earlier results.
+
 ## Run it
 
 From the repository root:
