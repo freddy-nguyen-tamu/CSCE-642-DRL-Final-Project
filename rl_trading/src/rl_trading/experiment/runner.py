@@ -306,6 +306,9 @@ def run_full_experiment(
                     stop_on_plateau=bool(
                         experiment_config.get("validation_early_stop", False)
                     ),
+                    excess_return_weight=float(
+                        experiment_config.get("validation_excess_return_weight", 0.75)
+                    ),
                     output_dir=output_dir,
                     recorder=recorder,
                     phase="development",
@@ -363,6 +366,21 @@ def run_full_experiment(
             "test_data_used_for_selection": False,
             "profile": experiment_config["profile_name"],
             "selection_metric": "robust_validation_score",
+            "validation_excess_return_weight": float(
+                experiment_config.get("validation_excess_return_weight", 0.75)
+            ),
+            "development_spy_outperformance": {
+                str(alg): {
+                    "mean_excess_return": float(group["best_mean_excess_return_vs_spy"].mean()),
+                    "beat_spy_window_fraction": float(group["best_beat_spy_window_fraction"].mean()),
+                    "all_seeds_positive_excess": bool(
+                        (group["best_mean_excess_return_vs_spy"] > 0).all()
+                    ),
+                }
+                for alg, group in development_frame.groupby("algorithm", sort=True)
+                if "best_mean_excess_return_vs_spy" in group
+                and group["best_mean_excess_return_vs_spy"].notna().all()
+            },
             "validation_windows": window_manifest,
             "development_only": bool(experiment_config.get("development_only", False)),
             "warm_start_run_id": warm_start_run_id,

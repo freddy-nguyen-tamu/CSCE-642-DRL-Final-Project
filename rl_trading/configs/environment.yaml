@@ -2,7 +2,12 @@
 initial_cash: 100000
 allow_short: false
 allow_leverage: false
-max_weight: 0.25
+# Allow the actor to hold a meaningful market core while capping single-ETF risk.
+max_weight: 0.50
+# Reserve part of *invested* exposure for the SPY benchmark; cash remains learned.
+benchmark_core_fraction: 0.35
+# Penalize portfolio daily return falling behind the contemporaneous market.
+benchmark_shortfall_penalty: 0.20
 min_trade_weight: 0.03
 transaction_cost_rate: 0.001
 slippage_rate: 0.0005

@@ -54,6 +54,10 @@ def resolve_experiment_profile(
             isinstance(value, bool) or not isinstance(value, int) or value < 1
         ):
             raise ValueError(f"{key} must be a positive integer")
+    relative_weight = resolved.get("validation_excess_return_weight", 0.75)
+    if (isinstance(relative_weight, bool) or not isinstance(relative_weight, (int, float))
+            or not 0 <= float(relative_weight) < float("inf")):
+        raise ValueError("validation_excess_return_weight must be finite and nonnegative")
     training_window = resolved.get("training_episode_bars", 0)
     if (isinstance(training_window, bool)
             or not isinstance(training_window, int)

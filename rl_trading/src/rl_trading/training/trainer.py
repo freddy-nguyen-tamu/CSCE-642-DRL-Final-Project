@@ -45,6 +45,7 @@ def train_with_validation(
     min_improvement: float,
     output_dir: Path,
     stop_on_plateau: bool = False,
+    excess_return_weight: float = 0.75,
     recorder: TrainingEventRecorder | None = None,
     phase: str = "development",
     algorithm: str = "agent",
@@ -70,6 +71,7 @@ def train_with_validation(
         min_improvement=min_improvement,
         output_dir=output_dir,
         stop_on_plateau=stop_on_plateau,
+        excess_return_weight=excess_return_weight,
         recorder=recorder,
         phase=phase,
         algorithm=algorithm,
@@ -109,6 +111,10 @@ def train_with_validation(
         )
 
     model_timesteps = int(agent.model.num_timesteps)
+    best_record = next(
+        row for row in validation_callback.records
+        if row["timestep"] == validation_callback.best_timestep
+    )
     metadata = {
         "seed": int(seed),
         "best_validation_timestep": int(
@@ -118,6 +124,10 @@ def train_with_validation(
             validation_callback.best_sharpe
         ),
         "best_validation_score": float(validation_callback.best_score),
+        "best_mean_excess_return_vs_spy": best_record.get("mean_excess_return_vs_spy"),
+        "best_worst_excess_return_vs_spy": best_record.get("worst_excess_return_vs_spy"),
+        "best_beat_spy_window_fraction": best_record.get("beat_spy_window_fraction"),
+        "validation_excess_return_weight": float(excess_return_weight),
         "validation_window_count": len(validation_callback.validation_windows),
         "stopped_at": model_timesteps,
         "stop_reason": (

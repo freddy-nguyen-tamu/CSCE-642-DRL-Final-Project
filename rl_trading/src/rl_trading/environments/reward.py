@@ -12,6 +12,8 @@ def calculate_reward(
     drawdown_penalty: float,
     drawdown_increase: float | None = None,
     downside_penalty: float = 0.0,
+    benchmark_log_return: float | None = None,
+    benchmark_shortfall_penalty: float = 0.0,
 ) -> float:
     """Reward growth and penalize excessive risk."""
     numeric_values = [
@@ -22,7 +24,10 @@ def calculate_reward(
         turnover_penalty,
         drawdown_penalty,
         downside_penalty,
+        benchmark_shortfall_penalty,
     ]
+    if benchmark_log_return is not None:
+        numeric_values.append(benchmark_log_return)
     if drawdown_increase is not None:
         numeric_values.append(drawdown_increase)
 
@@ -63,6 +68,10 @@ def calculate_reward(
         raise ValueError("Drawdown penalty must be nonnegative")
     if downside_penalty < 0.0:
         raise ValueError("Downside penalty must be nonnegative")
+    if benchmark_shortfall_penalty < 0.0:
+        raise ValueError("Benchmark shortfall penalty must be nonnegative")
+    if benchmark_shortfall_penalty and benchmark_log_return is None:
+        raise ValueError("Benchmark return required when shortfall penalty is enabled")
     if drawdown_increase is not None and drawdown_increase < 0.0:
         raise ValueError("Drawdown increase must be nonnegative")
 
@@ -77,4 +86,11 @@ def calculate_reward(
             drawdown if drawdown_increase is None else drawdown_increase
         )
         - downside_penalty * max(0.0, -log_return)
+        # A plain subtraction of SPY's independent return would be a mostly
+        # action-invariant reward baseline. Instead, the *hinge* penalizes
+        # only actual underperformance and changes incentives nonlinearly.
+        - benchmark_shortfall_penalty * max(
+            0.0, (benchmark_log_return if benchmark_log_return is not None else 0.0)
+            - log_return
+        )
     )

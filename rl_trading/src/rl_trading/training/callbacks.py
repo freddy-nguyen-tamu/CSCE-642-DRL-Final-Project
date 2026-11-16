@@ -161,6 +161,7 @@ class ValidationSharpeCallback(BaseCallback):
         min_improvement: float,
         output_dir: Path,
         stop_on_plateau: bool = False,
+        excess_return_weight: float = 0.75,
         recorder: TrainingEventRecorder | None = None,
         phase: str = "development",
         algorithm: str | None = None,
@@ -196,6 +197,11 @@ class ValidationSharpeCallback(BaseCallback):
         self.min_improvement = float(min_improvement)
         if not isinstance(stop_on_plateau, bool):
             raise TypeError("stop_on_plateau must be a bool")
+        if (isinstance(excess_return_weight, bool)
+                or not math.isfinite(float(excess_return_weight))
+                or float(excess_return_weight) < 0.0):
+            raise ValueError("excess_return_weight must be finite and nonnegative")
+        self.excess_return_weight = float(excess_return_weight)
         self.stop_on_plateau = stop_on_plateau
         self.stopped_on_plateau = False
         self.output_dir = Path(output_dir)
@@ -244,7 +250,10 @@ class ValidationSharpeCallback(BaseCallback):
             benchmarks.append(benchmark)
 
         try:
-            combined = score_validation_windows(fold_metrics, benchmarks)
+            combined = score_validation_windows(
+                fold_metrics, benchmarks,
+                excess_return_weight=self.excess_return_weight,
+            )
         except (ValueError, KeyError, TypeError):
             combined = {}
         score = float(combined.get("validation_score", float("nan")))
@@ -275,6 +284,8 @@ class ValidationSharpeCallback(BaseCallback):
             "worst_window_sharpe": combined.get("worst_window_sharpe"),
             "worst_window_return": combined.get("worst_window_return"),
             "mean_excess_return_vs_spy": combined.get("mean_excess_return_vs_spy"),
+            "worst_excess_return_vs_spy": combined.get("worst_excess_return_vs_spy"),
+            "beat_spy_window_fraction": combined.get("beat_spy_window_fraction"),
             "maximum_drawdown": combined.get("maximum_drawdown"),
             "turnover": combined.get("turnover"),
             "validation_windows": fold_details,

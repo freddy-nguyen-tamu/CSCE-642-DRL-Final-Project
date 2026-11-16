@@ -51,7 +51,8 @@ def split_validation_windows(
 
 
 def score_validation_windows(
-    metrics: list[dict[str, Any]], benchmarks: list[float | None]
+    metrics: list[dict[str, Any]], benchmarks: list[float | None],
+    *, excess_return_weight: float = 0.75,
 ) -> dict[str, float]:
     """Score each checkpoint on returns, worst fold, downside and SPY excess.
 
@@ -60,6 +61,10 @@ def score_validation_windows(
     """
     if not metrics or len(metrics) != len(benchmarks):
         raise ValueError("Each validation fold needs one benchmark")
+    if (isinstance(excess_return_weight, bool)
+            or not math.isfinite(float(excess_return_weight))
+            or float(excess_return_weight) < 0.0):
+        raise ValueError("excess_return_weight must be finite and nonnegative")
     def array(field: str) -> np.ndarray:
         values = np.array([float(m[field]) for m in metrics], dtype=float)
         if not np.isfinite(values).all():
@@ -74,14 +79,20 @@ def score_validation_windows(
     if len(metrics) == 1:
         score = float(sharpe[0])
         excess = 0.0 if benchmarks[0] is None else float(returns[0] - benchmarks[0])
+        worst_excess = excess
+        beat_fraction = float(excess > 0.0) if benchmarks[0] is not None else 0.0
     else:
         if any(b is None or not math.isfinite(float(b)) for b in benchmarks):
             raise ValueError("Multi-window scoring needs finite SPY returns")
-        excess = float(np.mean(returns - np.asarray(benchmarks, dtype=float)))
+        excess_per_window = returns - np.asarray(benchmarks, dtype=float)
+        excess = float(np.mean(excess_per_window))
+        worst_excess = float(np.min(excess_per_window))
+        beat_fraction = float(np.mean(excess_per_window > 0.0))
         # Reward mean and worst-fold risk-adjusted returns; modestly penalize
         # excess drawdown and negative folds, and reward outperforming SPY.
         score = float(
-            np.mean(sharpe) + 0.5 * np.min(sharpe) + 0.75 * excess
+            np.mean(sharpe) + 0.5 * np.min(sharpe)
+            + float(excess_return_weight) * excess
             - 0.75 * np.max(drawdowns) - 1.5 * max(0.0, -float(np.min(returns)))
         )
     return {
@@ -93,4 +104,6 @@ def score_validation_windows(
         "maximum_drawdown": float(np.max(drawdowns)),
         "turnover": float(np.mean(turnover)),
         "mean_excess_return_vs_spy": excess,
+        "worst_excess_return_vs_spy": worst_excess,
+        "beat_spy_window_fraction": beat_fraction,
     }

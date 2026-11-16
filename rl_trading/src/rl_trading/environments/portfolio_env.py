@@ -183,6 +183,21 @@ class PortfolioEnv(gym.Env):
         if not np.isfinite(self.action_softmax_temperature) or self.action_softmax_temperature <= 0.0:
             raise ValueError("action_softmax_temperature must be positive")
 
+        # A configurable market-core fraction anchors a portion of *invested*
+        # capital in SPY. The actor still controls total equity exposure via
+        # its cash action and controls the remaining risky allocation.
+        self.benchmark_core_fraction = float(config.get("benchmark_core_fraction", 0.0))
+        if (not np.isfinite(self.benchmark_core_fraction)
+                or not 0.0 <= self.benchmark_core_fraction <= 1.0):
+            raise ValueError("benchmark_core_fraction must be within [0, 1]")
+
+        self.benchmark_shortfall_penalty = float(
+            config.get("benchmark_shortfall_penalty", 0.0)
+        )
+        if (not np.isfinite(self.benchmark_shortfall_penalty)
+                or self.benchmark_shortfall_penalty < 0.0):
+            raise ValueError("benchmark_shortfall_penalty must be finite and nonnegative")
+
         self.max_weight = float(config.get("max_weight", 1.0))
         if not np.isfinite(self.max_weight) or not 0.0 < self.max_weight <= 1.0:
             raise ValueError("max_weight must be within (0, 1]")
@@ -517,12 +532,18 @@ class PortfolioEnv(gym.Env):
 
         previous_value = self._portfolio_value_at_close()
 
+        raw_target_weights = normalize_long_only_weights(
+            action_values, temperature=self.action_softmax_temperature
+        )
+        if self.benchmark_core_fraction:
+            # Reallocate only within the invested sleeve. Cash stays entirely
+            # under policy control; SPY exposure is not forced when in cash.
+            invested = float(raw_target_weights[:-1].sum())
+            core = self.benchmark_core_fraction * invested
+            raw_target_weights[:-1] *= (1.0 - self.benchmark_core_fraction)
+            raw_target_weights[self._benchmark_index] += core
         full_target_weights = cap_risky_weights(
-            normalize_long_only_weights(
-                action_values,
-                temperature=self.action_softmax_temperature,
-            ),
-            self.max_weight,
+            raw_target_weights, self.max_weight
         )
         target_weights = full_target_weights[:-1]
         target_cash_weight = float(full_target_weights[-1])
@@ -628,6 +649,13 @@ class PortfolioEnv(gym.Env):
                 dtype=float,
             )
 
+        # The market's close-to-close return is only used after the next bar
+        # closes. It is never supplied as a feature before the decision.
+        benchmark_log_return = float(np.log(
+            self._close[self._index, self._benchmark_index]
+            / self._close[self._index - 1, self._benchmark_index]
+        ))
+
         reward = calculate_reward(
             previous_value=previous_value,
             current_value=current_value,
@@ -640,6 +668,8 @@ class PortfolioEnv(gym.Env):
                 if self.drawdown_penalty_mode == "increase" else None
             ),
             downside_penalty=self.downside_penalty,
+            benchmark_log_return=benchmark_log_return,
+            benchmark_shortfall_penalty=self.benchmark_shortfall_penalty,
         )
 
         self._terminated = self._index >= self._episode_end_index
@@ -657,6 +687,9 @@ class PortfolioEnv(gym.Env):
             "transaction_cost": transaction_cost,
             "slippage_cost": slippage_cost,
             "rebalance_executed": rebalance_executed,
+            "benchmark_core_fraction": self.benchmark_core_fraction,
+            "benchmark_log_return": benchmark_log_return,
+            "active_log_return": float(np.log(current_value / previous_value)) - benchmark_log_return,
             "drawdown": self.drawdown,
             "cash": self.cash,
             "benchmark_return": float(
