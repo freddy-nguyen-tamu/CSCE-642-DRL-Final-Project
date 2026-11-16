@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ class PPOAgent(BaseAgent):
             gae_lambda=self.config.get("gae_lambda", 0.95),
             ent_coef=self.config.get("ent_coef", 0.0),
             clip_range=self.config.get("clip_range", 0.2),
+            target_kl=self.config.get("target_kl"),
             seed=self.config.get("seed"), policy_kwargs=self.config.get("policy_kwargs"), device=self.config.get("device","cpu"), verbose=int(self.config.get("verbose",0)))
         self.model.learn(total_timesteps=steps,callback=callback,reset_num_timesteps=reset_num_timesteps)
         return self

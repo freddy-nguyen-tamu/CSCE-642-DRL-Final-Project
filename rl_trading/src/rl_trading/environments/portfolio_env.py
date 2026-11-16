@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 from typing import Any
@@ -12,6 +13,7 @@ from rl_trading.environments.accounting import (
 )
 from rl_trading.environments.constraints import (
     normalize_long_only_weights,
+    cap_risky_weights,
 )
 from rl_trading.environments.execution import (
     rebalance_portfolio,
@@ -169,8 +171,27 @@ class PortfolioEnv(gym.Env):
         self.action_softmax_temperature = float(
             config.get("action_softmax_temperature", 1.0)
         )
-        if self.action_softmax_temperature <= 0.0:
+        if not np.isfinite(self.action_softmax_temperature) or self.action_softmax_temperature <= 0.0:
             raise ValueError("action_softmax_temperature must be positive")
+
+        self.max_weight = float(config.get("max_weight", 1.0))
+        if not np.isfinite(self.max_weight) or not 0.0 < self.max_weight <= 1.0:
+            raise ValueError("max_weight must be within (0, 1]")
+
+        self.min_trade_weight = float(config.get("min_trade_weight", 0.0))
+        if not np.isfinite(self.min_trade_weight) or not 0.0 <= self.min_trade_weight <= 1.0:
+            raise ValueError("min_trade_weight must be within [0, 1]")
+
+        cadence = config.get("rebalance_frequency", "daily")
+        cadence_steps = {"daily": 1, "weekly": 5, "monthly": 21}
+        if isinstance(cadence, str):
+            if cadence not in cadence_steps:
+                raise ValueError("rebalance_frequency must be daily, weekly, monthly, or a positive bar count")
+            self.rebalance_every_bars = cadence_steps[cadence]
+        elif isinstance(cadence, int) and not isinstance(cadence, bool) and cadence > 0:
+            self.rebalance_every_bars = cadence
+        else:
+            raise ValueError("rebalance_frequency must be daily, weekly, monthly, or a positive bar count")
         self.benchmark_symbol = str(config.get("benchmark_symbol", "SPY"))
         if self.benchmark_symbol not in self.symbols:
             raise ValueError(f"Unknown benchmark symbol: {self.benchmark_symbol}")
@@ -217,7 +238,7 @@ class PortfolioEnv(gym.Env):
         observation_size = (
             self._features.shape[1]
             + self.asset_count
-            + 2
+            + 3  # next-order readiness, cash ratio, drawdown
         )
 
         float_limit = np.finfo(
@@ -248,21 +269,11 @@ class PortfolioEnv(gym.Env):
             dtype=np.float32,
         )
 
-        portfolio_state_low = np.array(
-            [
-                0.0,
-                0.0,
-            ],
-            dtype=np.float32,
-        )
-
-        portfolio_state_high = np.array(
-            [
-                1.0,
-                1.0,
-            ],
-            dtype=np.float32,
-        )
+        # Keep cash and drawdown in the last two slots for compatibility.
+        # The first slot gives the agent the rebalance phase: otherwise a
+        # weekly policy cannot tell when its action will actually be executed.
+        portfolio_state_low = np.zeros(3, dtype=np.float32)
+        portfolio_state_high = np.ones(3, dtype=np.float32)
 
         observation_low = np.concatenate(
             [
@@ -369,6 +380,8 @@ class PortfolioEnv(gym.Env):
                 self.current_weights,
                 np.array(
                     [
+                        1.0 - (self._index % self.rebalance_every_bars)
+                        / self.rebalance_every_bars,
                         cash_ratio,
                         self.drawdown,
                     ],
@@ -446,113 +459,76 @@ class PortfolioEnv(gym.Env):
 
         previous_value = self._portfolio_value_at_close()
 
-        full_target_weights = normalize_long_only_weights(
-            action_values,
-            temperature=self.action_softmax_temperature,
+        full_target_weights = cap_risky_weights(
+            normalize_long_only_weights(
+                action_values,
+                temperature=self.action_softmax_temperature,
+            ),
+            self.max_weight,
         )
         target_weights = full_target_weights[:-1]
         target_cash_weight = float(full_target_weights[-1])
 
         next_index = self._index + 1
-
-        raw_execution_prices = self._open[
-            next_index
-        ]
-
+        raw_execution_prices = self._open[next_index]
         raw_pretrade_value = calculate_portfolio_value(
             self.cash,
             self.holdings,
             raw_execution_prices,
         )
 
-        preliminary_holdings = (
-            raw_pretrade_value * target_weights
-            / raw_execution_prices
-        )
-
-        directions = np.sign(
-            preliminary_holdings - self.holdings
-        )
-
-        execution_prices = apply_slippage(
-            raw_execution_prices,
-            directions,
-            self.slippage_rate,
-        )
-
-        pretrade_value = calculate_portfolio_value(
-            self.cash,
-            self.holdings,
-            execution_prices,
-        )
+        # Decisions are evaluated every bar, but orders are sent only on the
+        # configured rebalance bars and when target drift merits the cost.
+        current_allocation = np.r_[
+            self.holdings * raw_execution_prices / raw_pretrade_value,
+            self.cash / raw_pretrade_value,
+        ]
+        schedule_due = (next_index - 1) % self.rebalance_every_bars == 0
+        drift = float(np.max(np.abs(full_target_weights - current_allocation)))
+        rebalance_executed = bool(schedule_due and drift > self.min_trade_weight)
 
         transaction_cost = 0.0
+        slippage_cost = 0.0
+        turnover = 0.0
         target_holdings = self.holdings.copy()
+        cash_after = float(self.cash)
 
-        for _ in range(10):
-            investable_value = max(
-                pretrade_value - transaction_cost,
-                0.0,
+        if rebalance_executed:
+            # Value inventory at the actual unmodified market OPEN. Slippage
+            # applies ONLY to the delta traded, never to inventory already held.
+            # Solve for position sizes net of commissions + execution friction.
+            estimated_friction = 0.0
+            for _ in range(40):
+                investable = max(raw_pretrade_value - estimated_friction, 0.0)
+                target_holdings = investable * target_weights / raw_execution_prices
+                trade_values = (target_holdings - self.holdings) * raw_execution_prices
+                cost = calculate_transaction_cost(
+                    trade_values, self.transaction_cost_rate
+                )
+                slip = float(np.abs(trade_values).sum() * self.slippage_rate)
+                friction = cost + slip
+                if abs(friction - estimated_friction) < 1e-9:
+                    break
+                estimated_friction = friction
+
+            share_changes = target_holdings - self.holdings
+            trade_values = share_changes * raw_execution_prices
+            transaction_cost = calculate_transaction_cost(
+                trade_values, self.transaction_cost_rate
             )
-
-            target_holdings = (
-                investable_value * target_weights
-                / execution_prices
+            execution_prices = apply_slippage(
+                raw_execution_prices, np.sign(share_changes), self.slippage_rate
             )
-
-            trade_values = (
-                target_holdings - self.holdings
-            ) * execution_prices
-
-            new_cost = calculate_transaction_cost(
-                trade_values,
-                self.transaction_cost_rate,
+            slippage_cost = float(np.abs(trade_values).sum() * self.slippage_rate)
+            cash_after = float(
+                self.cash - np.dot(share_changes, execution_prices) - transaction_cost
             )
+            turnover = float(np.abs(trade_values).sum() / raw_pretrade_value)
 
-            if np.isclose(
-                new_cost,
-                transaction_cost,
-                rtol=0.0,
-                atol=1e-10,
-            ):
-                transaction_cost = new_cost
-                break
-
-            transaction_cost = new_cost
-
-        trade_values = (
-            target_holdings - self.holdings
-        ) * execution_prices
-
-        turnover = (
-            float(np.abs(trade_values).sum())
-            / pretrade_value
-            if pretrade_value > 0.0
-            else 0.0
-        )
-
-        position_value = float(
-            np.dot(
-                target_holdings,
-                execution_prices,
-            )
-        )
-
-        cash_after = (
-            pretrade_value
-            - transaction_cost
-            - position_value
-        )
-        # cash_after naturally includes the intentional cash target plus
-        # any tiny execution residual after transaction costs.
-
-        if cash_after < 0.0 and abs(cash_after) < 1e-7:
-            cash_after = 0.0
-
-        if cash_after < 0.0:
-            raise RuntimeError(
-                "Execution produced negative cash"
-            )
+            if cash_after < 0.0 and abs(cash_after) < 1e-7:
+                cash_after = 0.0
+            if cash_after < 0.0:
+                raise RuntimeError("Execution produced negative cash")
 
         self.cash = float(cash_after)
         self.holdings = target_holdings
@@ -612,6 +588,8 @@ class PortfolioEnv(gym.Env):
             "full_target_weights": full_target_weights.copy(),
             "turnover": turnover,
             "transaction_cost": transaction_cost,
+            "slippage_cost": slippage_cost,
+            "rebalance_executed": rebalance_executed,
             "drawdown": self.drawdown,
             "cash": self.cash,
             "benchmark_return": float(
