@@ -12,7 +12,7 @@ from rl_trading.features.pipeline import build_features
 from rl_trading.features.scaling import FeatureStandardizer
 
 
-def _validate_split_boundaries(
+def validate_split_boundaries(
     *,
     train_start: str,
     train_end: str,
@@ -98,36 +98,13 @@ def _keep_complete_feature_cross_sections(
     return usable
 
 
-def build_research_dataset(
+def _prepare_features(
     market: pd.DataFrame,
     macro: pd.DataFrame | None,
     *,
     feature_columns: list[str],
-    train_start: str,
-    train_end: str,
-    validation_start: str,
-    validation_end: str,
-    test_start: str,
-    test_end: str,
-    output_dir: Path,
-    benchmark_symbol: str = "SPY",
-) -> dict[str, pd.DataFrame]:
-    """Build causal research splits and fit scalers without test leakage."""
-    boundaries = _validate_split_boundaries(
-        train_start=train_start,
-        train_end=train_end,
-        validation_start=validation_start,
-        validation_end=validation_end,
-        test_start=test_start,
-        test_end=test_end,
-    )
-
-    output_dir = Path(output_dir)
-    output_dir.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
-
+    benchmark_symbol: str,
+) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
     cleaned_market = clean_market_data(market)
     expected_symbols = sorted(
         cleaned_market["symbol"].astype(str).unique()
@@ -155,6 +132,96 @@ def build_research_dataset(
         engineered,
         feature_columns=feature_columns,
         expected_symbols=expected_symbols,
+    )
+
+    return engineered, usable, expected_symbols
+
+
+def build_development_dataset(
+    market: pd.DataFrame,
+    macro: pd.DataFrame,
+    *,
+    feature_columns: list[str],
+    expected_symbols: list[str],
+    benchmark_symbol: str,
+    boundaries: dict[str, pd.Timestamp],
+    output_dir: Path,
+) -> dict[str, pd.DataFrame]:
+    """Write development splits using a scaler fitted on training rows."""
+    cutoff = boundaries["validation_end"]
+    if (pd.to_datetime(market["timestamp"]) > cutoff).any():
+        raise ValueError("Downloaded market timestamps exceed the validation cutoff")
+
+    # A release downloaded before the cutoff can become available later after lag.
+    available_at = pd.to_datetime(macro["available_at"])
+    if available_at.isna().any():
+        raise ValueError("Macro data has invalid available_at values")
+    macro = macro.loc[available_at <= cutoff]
+
+    _, usable, symbols = _prepare_features(
+        market,
+        macro,
+        feature_columns=feature_columns,
+        benchmark_symbol=benchmark_symbol,
+    )
+    if symbols != sorted(expected_symbols):
+        raise ValueError("Downloaded symbols do not match the configured universe")
+
+    train = usable.loc[
+        usable["timestamp"].between(boundaries["train_start"], boundaries["train_end"])
+    ]
+    validation = usable.loc[
+        usable["timestamp"].between(boundaries["validation_start"], cutoff)
+    ]
+    if train.empty or validation.empty:
+        raise ValueError("Development training and validation splits must both contain data")
+
+    scaler = FeatureStandardizer(feature_columns).fit(train)
+    frames = {
+        "development_train": scaler.transform(train),
+        "development_validation": scaler.transform(validation),
+    }
+    for name, frame in frames.items():
+        frame.to_csv(output_dir / f"{name}.csv", index=False)
+    scaler.save(output_dir / "development_scaler.json")
+    return frames
+
+
+def build_research_dataset(
+    market: pd.DataFrame,
+    macro: pd.DataFrame | None,
+    *,
+    feature_columns: list[str],
+    train_start: str,
+    train_end: str,
+    validation_start: str,
+    validation_end: str,
+    test_start: str,
+    test_end: str,
+    output_dir: Path,
+    benchmark_symbol: str = "SPY",
+) -> dict[str, pd.DataFrame]:
+    """Build causal research splits and fit scalers without test leakage."""
+    boundaries = validate_split_boundaries(
+        train_start=train_start,
+        train_end=train_end,
+        validation_start=validation_start,
+        validation_end=validation_end,
+        test_start=test_start,
+        test_end=test_end,
+    )
+
+    output_dir = Path(output_dir)
+    output_dir.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    engineered, usable, expected_symbols = _prepare_features(
+        market,
+        macro,
+        feature_columns=feature_columns,
+        benchmark_symbol=benchmark_symbol,
     )
 
     train = usable[
