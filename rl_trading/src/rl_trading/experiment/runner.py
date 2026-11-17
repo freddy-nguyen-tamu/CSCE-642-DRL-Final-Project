@@ -33,6 +33,7 @@ from rl_trading.experiment.artifacts import (
     validate_run_id,
     write_json,
 )
+from rl_trading.experiment.strategy_contract import strategy_provenance
 from rl_trading.experiment.profiles import (
     resolve_agent_profile,
     resolve_experiment_profile,
@@ -196,6 +197,11 @@ def run_full_experiment(
         ],
     )
 
+    # Record the exact installed strategy source hashes in every experiment.
+    # Archived runs can now reveal if the intended patch was not applied.
+    provenance = strategy_provenance(environment_config)
+    write_json(run_dir / "strategy_provenance.json", provenance)
+
     recorder = TrainingEventRecorder(run_dir, run_id)
     manifest: dict[str, Any] = {
         "run_id": run_id,
@@ -207,6 +213,7 @@ def run_full_experiment(
         "replay_path": str(recorder.event_path),
         "runtime": runtime_info,
         "warm_start_run_id": warm_start_run_id,
+        "strategy_provenance": provenance,
     }
     write_json(run_dir / "run_manifest.json", manifest)
     recorder.record(

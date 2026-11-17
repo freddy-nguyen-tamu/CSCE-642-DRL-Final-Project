@@ -14,6 +14,7 @@ from rl_trading.environments.accounting import (
 from rl_trading.environments.constraints import (
     normalize_long_only_weights,
     cap_risky_weights,
+    normalize_benchmark_residual_weights,
 )
 from rl_trading.environments.execution import (
     rebalance_portfolio,
@@ -190,6 +191,39 @@ class PortfolioEnv(gym.Env):
         if (not np.isfinite(self.benchmark_core_fraction)
                 or not 0.0 <= self.benchmark_core_fraction <= 1.0):
             raise ValueError("benchmark_core_fraction must be within [0, 1]")
+
+        # v8 residual policy: learns whether active ETF exposure merits moving
+        # away from SPY, rather than allocating to every ETF by default.
+        self.benchmark_residual_enabled = config.get("benchmark_residual_enabled", False)
+        if not isinstance(self.benchmark_residual_enabled, bool):
+            raise ValueError("benchmark_residual_enabled must be boolean")
+        self.benchmark_active_max_fraction = float(config.get("benchmark_active_max_fraction", 0.45))
+        self.benchmark_active_advantage_threshold = float(config.get("benchmark_active_advantage_threshold", 1.5))
+        self.benchmark_active_gate_sharpness = float(config.get("benchmark_active_gate_sharpness", 4.0))
+        self.benchmark_max_weight = float(config.get("benchmark_max_weight", 1.0))
+        self.benchmark_residual_cash_scale = config.get("benchmark_residual_cash_scale", None)
+        if self.benchmark_residual_cash_scale is not None:
+            if isinstance(self.benchmark_residual_cash_scale, bool):
+                raise ValueError("benchmark_residual_cash_scale must be numeric")
+            self.benchmark_residual_cash_scale = float(self.benchmark_residual_cash_scale)
+            if (not np.isfinite(self.benchmark_residual_cash_scale)
+                    or self.benchmark_residual_cash_scale <= 0.0):
+                raise ValueError("benchmark_residual_cash_scale must be positive")
+        if isinstance(config.get("benchmark_residual_cash_bias"), bool):
+            raise ValueError("benchmark_residual_cash_bias must be numeric")
+        self.benchmark_residual_cash_bias = float(config.get("benchmark_residual_cash_bias", -4.0))
+        if not np.isfinite(self.benchmark_residual_cash_bias):
+            raise ValueError("benchmark_residual_cash_bias must be finite")
+        if not np.isfinite(self.benchmark_active_max_fraction) or not 0 <= self.benchmark_active_max_fraction <= 1:
+            raise ValueError("benchmark_active_max_fraction must be within [0, 1]")
+        if not np.isfinite(self.benchmark_active_advantage_threshold) or self.benchmark_active_advantage_threshold < 0:
+            raise ValueError("benchmark_active_advantage_threshold must be finite and nonnegative")
+        if not np.isfinite(self.benchmark_active_gate_sharpness) or self.benchmark_active_gate_sharpness <= 0:
+            raise ValueError("benchmark_active_gate_sharpness must be positive")
+        if not np.isfinite(self.benchmark_max_weight) or not 0 < self.benchmark_max_weight <= 1:
+            raise ValueError("benchmark_max_weight must be within (0, 1]")
+        if self.benchmark_residual_enabled and self.benchmark_core_fraction:
+            raise ValueError("Do not combine residual policy with fixed benchmark core")
 
         self.benchmark_shortfall_penalty = float(
             config.get("benchmark_shortfall_penalty", 0.0)
@@ -532,19 +566,40 @@ class PortfolioEnv(gym.Env):
 
         previous_value = self._portfolio_value_at_close()
 
-        raw_target_weights = normalize_long_only_weights(
-            action_values, temperature=self.action_softmax_temperature
-        )
-        if self.benchmark_core_fraction:
-            # Reallocate only within the invested sleeve. Cash stays entirely
-            # under policy control; SPY exposure is not forced when in cash.
-            invested = float(raw_target_weights[:-1].sum())
-            core = self.benchmark_core_fraction * invested
-            raw_target_weights[:-1] *= (1.0 - self.benchmark_core_fraction)
-            raw_target_weights[self._benchmark_index] += core
-        full_target_weights = cap_risky_weights(
-            raw_target_weights, self.max_weight
-        )
+        if self.benchmark_residual_enabled:
+            raw_target_weights = normalize_benchmark_residual_weights(
+                action_values,
+                benchmark_index=self._benchmark_index,
+                temperature=self.action_softmax_temperature,
+                active_max_fraction=self.benchmark_active_max_fraction,
+                advantage_threshold=self.benchmark_active_advantage_threshold,
+                gate_sharpness=self.benchmark_active_gate_sharpness,
+                cash_action_scale=self.benchmark_residual_cash_scale,
+                cash_action_bias=self.benchmark_residual_cash_bias,
+            )
+            # A diversified SPY position has a separate limit from individual
+            # ETFs. Any SPY overflow becomes cash, not an unwanted active bet.
+            spy_overflow = max(0.0, raw_target_weights[self._benchmark_index] - self.benchmark_max_weight)
+            raw_target_weights[self._benchmark_index] -= spy_overflow
+            raw_target_weights[-1] += spy_overflow
+            per_asset_caps = np.full(self.asset_count, self.max_weight, dtype=float)
+            per_asset_caps[self._benchmark_index] = self.benchmark_max_weight
+            full_target_weights = cap_risky_weights(
+                raw_target_weights, self.max_weight, per_asset_caps=per_asset_caps
+            )
+        else:
+            raw_target_weights = normalize_long_only_weights(
+                action_values, temperature=self.action_softmax_temperature
+            )
+            if self.benchmark_core_fraction:
+                # Legacy v4 benchmark core is unchanged when explicitly enabled.
+                invested = float(raw_target_weights[:-1].sum())
+                core = self.benchmark_core_fraction * invested
+                raw_target_weights[:-1] *= (1.0 - self.benchmark_core_fraction)
+                raw_target_weights[self._benchmark_index] += core
+            full_target_weights = cap_risky_weights(
+                raw_target_weights, self.max_weight
+            )
         target_weights = full_target_weights[:-1]
         target_cash_weight = float(full_target_weights[-1])
 
@@ -688,6 +743,11 @@ class PortfolioEnv(gym.Env):
             "slippage_cost": slippage_cost,
             "rebalance_executed": rebalance_executed,
             "benchmark_core_fraction": self.benchmark_core_fraction,
+            "benchmark_residual_enabled": self.benchmark_residual_enabled,
+            "active_risky_fraction": float(
+                (full_target_weights[:-1].sum() - full_target_weights[self._benchmark_index])
+                / max(full_target_weights[:-1].sum(), 1e-12)
+            ),
             "benchmark_log_return": benchmark_log_return,
             "active_log_return": float(np.log(current_value / previous_value)) - benchmark_log_return,
             "drawdown": self.drawdown,

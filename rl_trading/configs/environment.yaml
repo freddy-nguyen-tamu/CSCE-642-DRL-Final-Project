@@ -4,8 +4,21 @@ allow_short: false
 allow_leverage: false
 # Allow the actor to hold a meaningful market core while capping single-ETF risk.
 max_weight: 0.50
-# Reserve part of *invested* exposure for the SPY benchmark; cash remains learned.
-benchmark_core_fraction: 0.35
+# Legacy v4 core remains available but is disabled when residual allocation is enabled.
+benchmark_core_fraction: 0.0
+# v9: default to holding SPY, with a signal-qualified active ETF sleeve.
+# Unlike v5 momentum heuristics, the policy learns the preference from observations.
+benchmark_residual_enabled: true
+benchmark_active_max_fraction: 0.45
+benchmark_active_advantage_threshold: 1.5
+benchmark_active_gate_sharpness: 4.0
+# SPY is a diversified index, so its cap differs from the per-ETF 50% cap.
+# Separate cash control avoids the ~9% neutral cash imposed by 11-way softmax.
+# A neutral cash action targets ~1.8%; larger positive actions can seek safety.
+benchmark_residual_cash_scale: 5.0
+benchmark_residual_cash_bias: -4.0
+# SPY is a diversified market fund; permit close benchmark tracking.
+benchmark_max_weight: 0.99
 # Penalize portfolio daily return falling behind the contemporaneous market.
 benchmark_shortfall_penalty: 0.20
 min_trade_weight: 0.03
