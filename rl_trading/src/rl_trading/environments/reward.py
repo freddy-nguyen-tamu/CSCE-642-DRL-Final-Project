@@ -14,6 +14,8 @@ def calculate_reward(
     downside_penalty: float = 0.0,
     benchmark_log_return: float | None = None,
     benchmark_shortfall_penalty: float = 0.0,
+    benchmark_outperformance_bonus: float = 0.0,
+    benchmark_outperformance_cap: float = 0.01,
 ) -> float:
     """Reward growth and penalize excessive risk."""
     numeric_values = [
@@ -25,6 +27,8 @@ def calculate_reward(
         drawdown_penalty,
         downside_penalty,
         benchmark_shortfall_penalty,
+        benchmark_outperformance_bonus,
+        benchmark_outperformance_cap,
     ]
     if benchmark_log_return is not None:
         numeric_values.append(benchmark_log_return)
@@ -70,6 +74,12 @@ def calculate_reward(
         raise ValueError("Downside penalty must be nonnegative")
     if benchmark_shortfall_penalty < 0.0:
         raise ValueError("Benchmark shortfall penalty must be nonnegative")
+    if benchmark_outperformance_bonus < 0.0:
+        raise ValueError("Benchmark outperformance bonus must be nonnegative")
+    if not 0.0 < benchmark_outperformance_cap <= 0.20:
+        raise ValueError("Benchmark outperformance cap must be in (0, 0.20]")
+    if benchmark_outperformance_bonus and benchmark_log_return is None:
+        raise ValueError("Benchmark return required when outperformance bonus is enabled")
     if benchmark_shortfall_penalty and benchmark_log_return is None:
         raise ValueError("Benchmark return required when shortfall penalty is enabled")
     if drawdown_increase is not None and drawdown_increase < 0.0:
@@ -92,5 +102,15 @@ def calculate_reward(
         - benchmark_shortfall_penalty * max(
             0.0, (benchmark_log_return if benchmark_log_return is not None else 0.0)
             - log_return
+        )
+        # Only actual after-cost portfolio outperformance earns this bounded
+        # positive differential. SPY's future return is not in observations;
+        # both returns are realized before the environment emits the reward.
+        # The cap prevents a one-day spike from overwhelming PPO's update.
+        + benchmark_outperformance_bonus * min(
+            benchmark_outperformance_cap,
+            max(0.0, log_return - (
+                benchmark_log_return if benchmark_log_return is not None else 0.0
+            )),
         )
     )

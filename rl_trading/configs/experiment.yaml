@@ -36,7 +36,7 @@ profiles:
     validation_early_stop: true
     validation_window_months: 6
     validation_min_bars_per_window: 60
-    validation_excess_return_weight: 6.0
+    validation_excess_return_weight: 18.0
     max_training_timesteps: 30000
     validation_eval_freq: 5000
     validation_min_timesteps: 5000
@@ -46,7 +46,7 @@ profiles:
     cpu_threads: 4
     bootstrap_samples: 2000
   laptop:
-    validation_excess_return_weight: 6.0
+    validation_excess_return_weight: 18.0
     validation_window_months: 6
     validation_min_bars_per_window: 60
     # Varied one-year training regimes instead of repeatedly replaying 2016-22.
@@ -63,7 +63,7 @@ profiles:
     cpu_threads: 4
     bootstrap_samples: 2000
   research:
-    validation_excess_return_weight: 6.0
+    validation_excess_return_weight: 18.0
     validation_window_months: 12
     validation_min_bars_per_window: 120
     seeds: [1, 7, 21, 42, 100]

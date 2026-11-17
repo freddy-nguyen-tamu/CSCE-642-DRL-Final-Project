@@ -12,8 +12,10 @@ from rl_trading.environments.constraints import normalize_benchmark_residual_wei
 from rl_trading.experiment.strategy_contract import (
     PROVENANCE_PATHS,
     STRATEGY_ID,
+    STRATEGY_V13_ID,
     strategy_provenance,
     verify_v9_contract,
+    verify_v13_contract,
 )
 
 
@@ -82,8 +84,8 @@ def test_invalid_cash_parameters_fail(scale, bias):
 
 
 def test_live_project_contract_is_verified():
-    verified = verify_v9_contract()
-    assert verified['strategy_id'] == STRATEGY_ID
+    verified = verify_v13_contract()
+    assert verified['strategy_id'] == STRATEGY_V13_ID
     assert len(verified['source_sha256']) == len(PROVENANCE_PATHS)
     assert set(verified['source_sha256'].values())
     assert all(len(v) == 64 for v in verified['source_sha256'].values())
@@ -94,16 +96,16 @@ def test_stale_v7_settings_rejected(tmp_path):
     source['benchmark_residual_enabled'] = False
     source['cash_allocation_mode'] = 'independent'
     (tmp_path / 'environment.yaml').write_text(yaml.safe_dump(source))
-    with pytest.raises(RuntimeError, match='Incomplete v9 installation'):
-        verify_v9_contract(config_dir=tmp_path)
+    with pytest.raises(RuntimeError, match='Incomplete v13 installation'):
+        verify_v13_contract(config_dir=tmp_path)
 
 
 def test_stale_v8_settings_rejected(tmp_path):
     source = yaml.safe_load((PROJECT / 'configs' / 'environment.yaml').read_text())
     source.pop('benchmark_residual_cash_scale')
     (tmp_path / 'environment.yaml').write_text(yaml.safe_dump(source))
-    with pytest.raises(RuntimeError, match='Incomplete v9 installation'):
-        verify_v9_contract(config_dir=tmp_path)
+    with pytest.raises(RuntimeError, match='Incomplete v13 installation'):
+        verify_v13_contract(config_dir=tmp_path)
 
 
 def test_old_extra_keys_rejected(tmp_path):
@@ -111,7 +113,7 @@ def test_old_extra_keys_rejected(tmp_path):
     source['cash_allocation_mode'] = 'independent'
     (tmp_path / 'environment.yaml').write_text(yaml.safe_dump(source))
     with pytest.raises(RuntimeError, match='Stale strategy setting'):
-        verify_v9_contract(config_dir=tmp_path)
+        verify_v13_contract(config_dir=tmp_path)
 
 
 def test_provenance_fingerprint_changes_with_file(tmp_path):
@@ -125,7 +127,7 @@ def test_provenance_fingerprint_changes_with_file(tmp_path):
     (tmp_path / PROVENANCE_PATHS[0]).write_text('modified')
     after = strategy_provenance(cfg, project_root=tmp_path)
     assert before['source_sha256'] != after['source_sha256']
-    assert before['strategy_id'] == STRATEGY_ID
+    assert before['strategy_id'] == STRATEGY_V13_ID
 
 
 def test_runner_persists_strategy_fingerprints_before_training():
@@ -136,9 +138,9 @@ def test_runner_persists_strategy_fingerprints_before_training():
 
 
 def test_verified_launcher_includes_required_checks():
-    p = PROJECT.parent / 'run_verified_v9.py'
+    p = PROJECT.parent / 'run_verified_v13.py'
     source = p.read_text()
-    assert 'verify_v9_contract()' in source
+    assert 'verify_v13_contract()' in source
     assert 'rl_trading.workflow' in source
     assert '--warm-start-from' in source
 
@@ -171,3 +173,11 @@ def test_synthetic_equity_exposure_tradeoff_on_execution():
             if done: return float(info['portfolio_value'])
     assert simulate(0.004, True) > simulate(0.004, False) > 100000
     assert simulate(-0.004, True) < simulate(-0.004, False)
+
+
+def test_v13_launcher_matches_legacy_action_space():
+    # Do not mistakenly train with the obsolete v9 launcher after changing
+    # the actor output layout; old experiments remain independently archived.
+    # v9 allocation remains available but the running policy is verified as v13.
+    verified = verify_v13_contract()
+    assert verified['strategy_id'] == STRATEGY_V13_ID

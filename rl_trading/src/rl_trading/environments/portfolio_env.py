@@ -214,6 +214,23 @@ class PortfolioEnv(gym.Env):
         self.benchmark_residual_cash_bias = float(config.get("benchmark_residual_cash_bias", -4.0))
         if not np.isfinite(self.benchmark_residual_cash_bias):
             raise ValueError("benchmark_residual_cash_bias must be finite")
+        # v13: a low-drag cash baseline whose defensive bias can increase with
+        # *already observed* realized SPY volatility. Policy cash action remains
+        # free to raise or lower cash; this is not a future-return prediction.
+        self.cash_risk_enabled = config.get("cash_risk_enabled", False)
+        if not isinstance(self.cash_risk_enabled, bool):
+            raise ValueError("cash_risk_enabled must be boolean")
+        for option, default, positive in (
+            ("cash_risk_vol_threshold", 0.025, False),
+            ("cash_risk_vol_sensitivity", 120.0, True),
+            ("cash_risk_max_logit_bump", 3.0, True),
+        ):
+            value = config.get(option, default)
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not np.isfinite(value) or value < 0.0
+                    or (positive and value <= 0.0)):
+                raise ValueError(f"{option} must be a finite {'positive' if positive else 'nonnegative'} number")
+            setattr(self, option, float(value))
         if not np.isfinite(self.benchmark_active_max_fraction) or not 0 <= self.benchmark_active_max_fraction <= 1:
             raise ValueError("benchmark_active_max_fraction must be within [0, 1]")
         if not np.isfinite(self.benchmark_active_advantage_threshold) or self.benchmark_active_advantage_threshold < 0:
@@ -225,6 +242,22 @@ class PortfolioEnv(gym.Env):
         if self.benchmark_residual_enabled and self.benchmark_core_fraction:
             raise ValueError("Do not combine residual policy with fixed benchmark core")
 
+        self.benchmark_outperformance_bonus = config.get(
+            "benchmark_outperformance_bonus", 0.0
+        )
+        self.benchmark_outperformance_cap = config.get(
+            "benchmark_outperformance_cap", 0.01
+        )
+        for name in ("benchmark_outperformance_bonus", "benchmark_outperformance_cap"):
+            value = getattr(self, name)
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not np.isfinite(value)):
+                raise ValueError(f"{name} must be a finite numeric value")
+            setattr(self, name, float(value))
+        if self.benchmark_outperformance_bonus < 0.0:
+            raise ValueError("benchmark_outperformance_bonus must be nonnegative")
+        if not 0.0 < self.benchmark_outperformance_cap <= 0.20:
+            raise ValueError("benchmark_outperformance_cap must be in (0, 0.20]")
         self.benchmark_shortfall_penalty = float(
             config.get("benchmark_shortfall_penalty", 0.0)
         )
@@ -439,15 +472,26 @@ class PortfolioEnv(gym.Env):
             self._close[self._index],
         )
 
+    def _observed_market_volatility(self) -> float:
+        """Realized SPY volatility using closes up to the decision bar only."""
+        recent = self._close[max(0, self._index - 20):self._index + 1,
+                             self._benchmark_index]
+        if len(recent) < 3:
+            return 0.0
+        return float(np.std(np.diff(np.log(recent))))
+
+    def _cash_risk_logit_bump(self) -> float:
+        """Bounded high-volatility offset; actor cash signal still controls exposure."""
+        if not self.cash_risk_enabled:
+            return 0.0
+        excess_vol = max(0.0, self._observed_market_volatility()
+                         - self.cash_risk_vol_threshold)
+        return min(self.cash_risk_max_logit_bump,
+                   self.cash_risk_vol_sensitivity * excess_vol)
+
     def _risk_state(self) -> np.ndarray:
         # Both features use only observations available at the current close.
-        benchmark_close = self._close[:self._index + 1, self._benchmark_index]
-        recent = benchmark_close[-21:]
-        if len(recent) < 3:
-            market_vol = 0.0
-        else:
-            changes = np.diff(np.log(recent))
-            market_vol = float(np.std(changes))
+        market_vol = self._observed_market_volatility()
         portfolio_losses = np.minimum(
             np.array(self._recent_portfolio_log_returns[-20:], dtype=float), 0.0
         )
@@ -566,6 +610,7 @@ class PortfolioEnv(gym.Env):
 
         previous_value = self._portfolio_value_at_close()
 
+        cash_risk_logit_bump = self._cash_risk_logit_bump()
         if self.benchmark_residual_enabled:
             raw_target_weights = normalize_benchmark_residual_weights(
                 action_values,
@@ -575,7 +620,7 @@ class PortfolioEnv(gym.Env):
                 advantage_threshold=self.benchmark_active_advantage_threshold,
                 gate_sharpness=self.benchmark_active_gate_sharpness,
                 cash_action_scale=self.benchmark_residual_cash_scale,
-                cash_action_bias=self.benchmark_residual_cash_bias,
+                cash_action_bias=self.benchmark_residual_cash_bias + cash_risk_logit_bump,
             )
             # A diversified SPY position has a separate limit from individual
             # ETFs. Any SPY overflow becomes cash, not an unwanted active bet.
@@ -725,6 +770,8 @@ class PortfolioEnv(gym.Env):
             downside_penalty=self.downside_penalty,
             benchmark_log_return=benchmark_log_return,
             benchmark_shortfall_penalty=self.benchmark_shortfall_penalty,
+            benchmark_outperformance_bonus=self.benchmark_outperformance_bonus,
+            benchmark_outperformance_cap=self.benchmark_outperformance_cap,
         )
 
         self._terminated = self._index >= self._episode_end_index
@@ -744,6 +791,8 @@ class PortfolioEnv(gym.Env):
             "rebalance_executed": rebalance_executed,
             "benchmark_core_fraction": self.benchmark_core_fraction,
             "benchmark_residual_enabled": self.benchmark_residual_enabled,
+            "cash_risk_logit_bump": cash_risk_logit_bump,
+            "observed_market_volatility": self._observed_market_volatility(),
             "active_risky_fraction": float(
                 (full_target_weights[:-1].sum() - full_target_weights[self._benchmark_index])
                 / max(full_target_weights[:-1].sum(), 1e-12)

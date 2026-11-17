@@ -86,11 +86,11 @@ def test_v9_invalid_cash_parameters_are_rejected(scale, bias):
         _allocation([0, 0, 0], cash_scale=scale, cash_bias=bias)
 
 
-def test_v9_environment_config_uses_residual_cash_not_v7_cash_mode():
+def test_v13_environment_config_uses_residual_cash_not_v7_cash_mode():
     cfg = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
     assert cfg["benchmark_residual_enabled"] is True
     assert cfg["benchmark_core_fraction"] == 0.0
-    assert cfg["benchmark_residual_cash_scale"] == pytest.approx(5.0)
-    assert cfg["benchmark_residual_cash_bias"] == pytest.approx(-4.0)
+    assert cfg["benchmark_residual_cash_scale"] == pytest.approx(8.0)
+    assert cfg["benchmark_residual_cash_bias"] == pytest.approx(-5.7)
     assert "cash_allocation_mode" not in cfg
     assert "benchmark_core_max_fraction" not in cfg

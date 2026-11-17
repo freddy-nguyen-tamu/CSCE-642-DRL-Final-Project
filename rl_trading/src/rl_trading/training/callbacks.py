@@ -214,6 +214,9 @@ class ValidationSharpeCallback(BaseCallback):
         self.records: list[dict[str, object]] = []
         self.best_sharpe = float("-inf")
         self.best_score = float("-inf")
+        # Saving the best checkpoint and testing for a meaningful plateau are
+        # different decisions. v9 threw away genuine gains smaller than 0.01.
+        self._last_material_score = float("-inf")
         self.best_timestep: int | None = None
         self.no_improve_evals = 0
         self.plateau_active = False
@@ -261,18 +264,26 @@ class ValidationSharpeCallback(BaseCallback):
         eligible = self.num_timesteps >= self.min_timesteps
         finite_sharpe = math.isfinite(score)
 
+        # Preserve ANY new finite maximum as the best saved policy. The
+        # min_improvement tolerance is ONLY for plateau patience, avoiding
+        # v9's accidental 5k selection when its 10k/15k scores were higher.
         improved = bool(
             eligible and finite_sharpe
-            and (self.best_timestep is None or score > self.best_score + self.min_improvement)
+            and (self.best_timestep is None or score > self.best_score + 1e-12)
         )
-
+        material_improvement = bool(
+            improved and (not math.isfinite(self._last_material_score)
+                          or score >= self._last_material_score + self.min_improvement)
+        )
         if improved:
             self.best_score = score
             self.best_sharpe = sharpe
             self.best_timestep = int(self.num_timesteps)
+            self.model.save(str(self.output_dir / "best_model"))
+        if material_improvement:
+            self._last_material_score = score
             self.no_improve_evals = 0
             self.plateau_active = False
-            self.model.save(str(self.output_dir / "best_model"))
         elif eligible:
             self.no_improve_evals += 1
 
@@ -291,6 +302,7 @@ class ValidationSharpeCallback(BaseCallback):
             "validation_windows": fold_details,
             "eligible_for_stopping": bool(eligible),
             "improved": bool(improved),
+            "material_improvement": bool(material_improvement),
             "no_improve_evals": int(self.no_improve_evals),
         }
         self.records.append(record)
