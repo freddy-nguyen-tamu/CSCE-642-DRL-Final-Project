@@ -47,6 +47,24 @@ checkpoints by validation Sharpe and records the requested and actual
 training budgets. PPO finishes its current rollout, so the actual step count
 can exceed the requested budget. Use a fresh run ID to preserve earlier results.
 
+## Run the frozen SIP study
+
+From the repository root, with the Python environment and the completed
+`ppo-dev-sip-001` validation run available:
+
+```bash
+python rl_trading/scripts/run_ppo_final.py refit --run-id ppo-final-sip-001 \
+  --validation-run rl_trading/results/ppo_validation/ppo-dev-sip-001
+python rl_trading/scripts/run_ppo_final.py evaluate --run-id ppo-final-sip-001
+```
+
+`refit` fits 12 PPO checkpoints using the saved SIP and FRED snapshot through
+December 2024. The latter command verifies `freeze_manifest.json`, then acquires
+the January 2025–August 2026 holdout with the existing local provider credentials.
+It stores the scoring inputs, daily histories, metrics, and verdict under
+`rl_trading/results/ppo_final/<run-id>/final_evaluation/`. Use `evaluate --resume`
+only to recover an incomplete scoring attempt after its holdout inputs were pinned.
+
 ## Run it
 
 From the repository root:
