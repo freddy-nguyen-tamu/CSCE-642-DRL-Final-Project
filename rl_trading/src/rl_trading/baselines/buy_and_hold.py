@@ -53,4 +53,5 @@ def run_buy_and_hold(
         transaction_cost_rate=transaction_cost_rate,
         slippage_rate=slippage_rate,
         benchmark_symbol=benchmark_symbol,
+        rebalance_each_session=False,
     )
