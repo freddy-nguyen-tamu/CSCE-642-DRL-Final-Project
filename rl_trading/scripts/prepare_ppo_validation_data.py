@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -21,9 +22,63 @@ from rl_trading.data.dataset import (
     validate_split_boundaries,
 )
 from rl_trading.data.sources.fred_source import fetch_macro_data
-from rl_trading.data.sources.market_source import fetch_market_data
+from rl_trading.data.sources.http import get_json
+from rl_trading.data.sources.market_source import _credentials, fetch_market_data
 from rl_trading.utils.paths import CONFIG_DIR
 from rl_trading.utils.runtime import load_environment_file
+
+
+ALPACA_CALENDAR_URL = "https://paper-api.alpaca.markets/v2/calendar"
+
+
+def _save_verified_market_calendar(
+    market: pd.DataFrame, symbols: list[str], start: date, cutoff: date, path: Path
+) -> None:
+    """Pin real trading sessions and refuse any incomplete 10-ETF market panel."""
+    raw_calendar = get_json(
+        ALPACA_CALENDAR_URL,
+        headers=_credentials(),
+        params={"start": start.isoformat(), "end": cutoff.isoformat()},
+    )
+    if not isinstance(raw_calendar, list) or not raw_calendar:
+        raise ValueError("Alpaca returned an empty or malformed trading calendar")
+    try:
+        dates = pd.DatetimeIndex(
+            pd.to_datetime([day["date"] for day in raw_calendar], errors="raise")
+        )
+    except (TypeError, KeyError, ValueError) as exc:
+        raise ValueError("Alpaca returned an invalid trading calendar") from exc
+    if (
+        dates.hasnans
+        or dates.has_duplicates
+        or not dates.is_monotonic_increasing
+        or not dates.equals(dates.normalize())
+        or dates.min().date() < start
+        or dates.max().date() > cutoff
+    ):
+        raise ValueError("Alpaca trading calendar has invalid or out-of-range sessions")
+
+    actual = pd.MultiIndex.from_frame(market[["timestamp", "symbol"]]).sort_values()
+    expected = pd.MultiIndex.from_product([dates, sorted(symbols)]).sort_values()
+    if actual.has_duplicates or not actual.equals(expected):
+        raise ValueError(
+            "SIP development market data must contain exactly one daily bar "
+            "per configured ETF and Alpaca trading session"
+        )
+    path.write_text(json.dumps(raw_calendar, indent=2) + "\n", encoding="utf-8")
+
+
+def _split_metadata(path: Path, frame: pd.DataFrame) -> dict:
+    """Match the validation runner's exact CSV-byte evidence contract."""
+    dates = pd.to_datetime(frame["timestamp"], errors="raise")
+    if frame.empty or dates.isna().any():
+        raise ValueError(f"Development split is empty or has invalid dates: {path.name}")
+    return {
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "sessions": int(dates.nunique()),
+        "first": dates.min().date().isoformat(),
+        "last": dates.max().date().isoformat(),
+    }
 
 
 def prepare_validation_data(output_dir: Path) -> Path:
@@ -97,6 +152,10 @@ def prepare_validation_data(output_dir: Path) -> Path:
     ).all():
         raise ValueError("Alpaca returned market data outside the requested dates")
 
+    _save_verified_market_calendar(
+        market, symbols, start, cutoff, raw_dir / "market" / "alpaca_trading_calendar.json"
+    )
+
     macro = fetch_macro_data(
         macro_series,
         start.isoformat(),
@@ -137,6 +196,10 @@ def prepare_validation_data(output_dir: Path) -> Path:
         "validation_timestamps": int(validation.nunique()),
         "validation_cutoff": cutoff.isoformat(),
         "test_used_to_fit_scaler": False,
+        "splits": {
+            name: _split_metadata(output_dir / f"development_{name}.csv", frames[f"development_{name}"])
+            for name in ("train", "validation")
+        },
         "source": {
             "start_date": start.isoformat(),
             "alpaca_end": market_end,

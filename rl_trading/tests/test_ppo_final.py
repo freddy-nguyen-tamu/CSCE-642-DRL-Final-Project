@@ -198,3 +198,13 @@ def test_frozen_study_cli_orders_access_and_scores_all_histories(tmp_path, monke
     with pytest.raises(SystemExit):
         main(evaluate)
     assert len(calls) == 7
+
+
+def test_refit_rejects_legacy_manifest_without_splits_cleanly(tmp_path, monkeypatch):
+    validation, _, _ = _synthetic_study(tmp_path, monkeypatch)
+    dataset = tmp_path / "sip_inputs" / "dataset_manifest.json"
+    metadata = json.loads(dataset.read_text())
+    del metadata["splits"]
+    dataset.write_text(json.dumps(metadata), encoding="utf-8")
+    with pytest.raises(ValueError, match="cryptographic train/validation split metadata"):
+        ppo_refit._validation_inputs(validation)

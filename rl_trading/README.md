@@ -30,6 +30,11 @@ python rl_trading/scripts/run_ppo_validation.py \
   --dataset-dir rl_trading/data/processed/ppo-development
 ```
 
+Preparation also pins the Alpaca trading calendar and per-split SHA-256, session
+count, and date bounds required by the frozen refit checker. Previously prepared
+directories lacking these records must be regenerated under a **new** directory
+name; preparation never overwrites old research data.
+
 Preparation ends at the validation cutoff, December 31, 2024. The launcher
 reads only `development_train.csv` and `development_validation.csv`, and exits
 after validation. Reuse the same prepared directory to repeat the study.
@@ -57,6 +62,14 @@ python rl_trading/scripts/run_ppo_final.py refit --run-id ppo-final-sip-001 \
   --validation-run rl_trading/results/ppo_validation/ppo-dev-sip-001
 python rl_trading/scripts/run_ppo_final.py evaluate --run-id ppo-final-sip-001
 ```
+
+**Important:** the frozen `refit` currently accepts only one pre-approved SIP
+validation snapshot, pinned to exact source-file SHA-256 hashes, a Git revision,
+and the `ppo-dev-sip-001` run ID inside `ppo_refit.py`. Correctly generated
+development files are *not automatically approved*. Verify that the approved
+snapshot and matching validation run are available; do not alter the hard-coded
+hashes to silence an integrity failure. A new study requires an explicit,
+reviewed freeze/acceptance step, not simply a new run ID.
 
 `refit` fits 12 PPO checkpoints using the saved SIP and FRED snapshot through
 December 2024. The latter command verifies `freeze_manifest.json`, then acquires

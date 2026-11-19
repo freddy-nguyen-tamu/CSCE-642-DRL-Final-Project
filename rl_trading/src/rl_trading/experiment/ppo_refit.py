@@ -160,11 +160,17 @@ def _validation_inputs(validation_run: Path) -> tuple[dict, Path, dict[str, Path
         or dataset_manifest["benchmark_symbol"] != environment["benchmark_symbol"]
     ):
         raise ValueError("Validation dataset source or feature metadata differs from the SIP study")
+    splits = dataset_manifest.get("splits")
+    if not isinstance(splits, dict) or not {"train", "validation"}.issubset(splits):
+        raise ValueError(
+            "Development dataset lacks the cryptographic train/validation split metadata "
+            "required by the frozen SIP study; regenerate it with the updated preparer"
+        )
     coverage = (("train", _TRAIN_FEATURE_SESSIONS), ("validation", _VALIDATION_SESSIONS))
     for name, sessions in coverage:
         split = f"development_{name}"
         evidence = validation["inputs"][split]
-        metadata = dataset_manifest["splits"][name]
+        metadata = splits[name]
         if (
             evidence["file"] != f"{split}.csv"
             or evidence["sha256"] != metadata["sha256"]

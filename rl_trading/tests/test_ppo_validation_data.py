@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -24,6 +25,10 @@ def preparer(monkeypatch):
     monkeypatch.setenv("ALPACA_API_SECRET_KEY", "fake-test-secret")
     monkeypatch.setenv("FRED_API_KEY", "fake-test-key")
     monkeypatch.setenv("ALPACA_DATA_FEED", "sip")
+    monkeypatch.setattr(
+        module, "get_json",
+        lambda url, *, headers, params: [{"date": "2024-12-31"}],
+    )
     return module
 
 
@@ -72,6 +77,15 @@ def test_validation_preparation_requests_only_pre_holdout_data(
         }
 
     monkeypatch.setattr(market_source, "get_json", market_request)
+    monkeypatch.setattr(
+        preparer, "get_json",
+        lambda url, *, headers, params: (
+            [{"date": day.date().isoformat()} for day in market_dates]
+            if url == preparer.ALPACA_CALENDAR_URL
+            and params == {"start": "2016-01-01", "end": "2024-12-31"}
+            else pytest.fail("Unexpected Alpaca trading-calendar query")
+        ),
+    )
     monkeypatch.setattr(fred_source, "get_json", macro_request)
     output = tmp_path / "development"
 
@@ -91,6 +105,11 @@ def test_validation_preparation_requests_only_pre_holdout_data(
     assert len(manifest["feature_columns"]) == 29
     assert len(manifest["symbols"]) == 10
     assert (output / "raw" / "market" / "market_metadata.json").is_file()
+    recorded_calendar = json.loads(
+        (output / "raw" / "market" / "alpaca_trading_calendar.json").read_text()
+    )
+    assert len(recorded_calendar) == len(market_dates)
+    assert recorded_calendar[-1]["date"] == "2024-12-31"
     assert (output / "raw" / "macro" / "macro_initial_releases.csv").is_file()
 
     train = pd.read_csv(output / "development_train.csv", parse_dates=["timestamp"])
@@ -100,8 +119,16 @@ def test_validation_preparation_requests_only_pre_holdout_data(
     assert train["timestamp"].max() <= pd.Timestamp("2022-12-31")
     assert validation["timestamp"].min() >= pd.Timestamp("2023-01-01")
     assert validation["timestamp"].max() == pd.Timestamp("2024-12-31")
-    for frame in (train, validation):
+    for name, frame in (("train", train), ("validation", validation)):
         assert (frame.groupby("timestamp")["symbol"].nunique() == 10).all()
+        evidence = manifest["splits"][name]
+        path = output / f"development_{name}.csv"
+        assert evidence == {
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "sessions": frame["timestamp"].nunique(),
+            "first": frame["timestamp"].min().date().isoformat(),
+            "last": frame["timestamp"].max().date().isoformat(),
+        }
 
     scaler = json.loads((output / "development_scaler.json").read_text())
     assert scaler["mean"]["DFF"] == pytest.approx(1)
@@ -157,3 +184,46 @@ def test_provider_data_outside_requested_dates_cannot_be_used(
 
     assert not list(output.glob("*.csv"))
     assert not (output / "dataset_manifest.json").exists()
+
+
+def test_calendar_rejects_missing_or_duplicate_market_sessions(preparer, monkeypatch, tmp_path):
+    dates = pd.DatetimeIndex(["2024-12-30", "2024-12-31"])
+    monkeypatch.setattr(
+        preparer, "get_json",
+        lambda *args, **kwargs: [{"date": day.date().isoformat()} for day in dates],
+    )
+    incomplete = pd.DataFrame([
+        {"timestamp": "2024-12-30", "symbol": "SPY"},
+        {"timestamp": "2024-12-30", "symbol": "QQQ"},
+        {"timestamp": "2024-12-31", "symbol": "SPY"},
+    ])
+    output = tmp_path / "calendar.json"
+    with pytest.raises(ValueError, match="exactly one daily bar"):
+        preparer._save_verified_market_calendar(
+            incomplete, ["SPY", "QQQ"],
+            pd.Timestamp("2024-12-30").date(),
+            pd.Timestamp("2024-12-31").date(), output,
+        )
+    assert not output.exists()
+    duplicate = pd.concat([incomplete, incomplete.iloc[[0]], incomplete.iloc[[1]]])
+    with pytest.raises(ValueError, match="exactly one daily bar"):
+        preparer._save_verified_market_calendar(
+            duplicate, ["SPY", "QQQ"],
+            pd.Timestamp("2024-12-30").date(),
+            pd.Timestamp("2024-12-31").date(), output,
+        )
+    assert not output.exists()
+
+def test_calendar_rejects_extra_post_cutoff_session(preparer, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        preparer, "get_json",
+        lambda *args, **kwargs: [{"date": "2024-12-31"}, {"date": "2025-01-02"}],
+    )
+    market = pd.DataFrame([{"timestamp": "2024-12-31", "symbol": "SPY"}])
+    with pytest.raises(ValueError, match="out-of-range"):
+        preparer._save_verified_market_calendar(
+            market, ["SPY"],
+            pd.Timestamp("2016-01-01").date(),
+            pd.Timestamp("2024-12-31").date(),
+            tmp_path / "calendar.json",
+        )
