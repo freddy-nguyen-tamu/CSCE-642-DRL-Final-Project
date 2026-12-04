@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "test": "node --test cloudflare/src/*.test.js rl_trading/visualizer/frontend/src/browserPublish.test.node.js",
-    "build": "npm --prefix rl_trading/visualizer/frontend run build",
-    "deploy": "wrangler deploy"
+    "build": "npm --prefix rl_trading/visualizer/frontend install --no-audit --no-fund && npm --prefix rl_trading/visualizer/frontend run build",
+    "deploy": "npm run build && wrangler deploy",
+    "preview": "npm run build && wrangler preview",
+    "postinstall": "npm run build"
   },
   "dependencies": {
     "mongodb": "^6.15.0"

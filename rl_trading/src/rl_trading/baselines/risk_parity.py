@@ -77,6 +77,7 @@ def run_risk_parity(
     transaction_cost_rate: float = 0.0,
     slippage_rate: float = 0.0,
     benchmark_symbol: str = "SPY",
+    warmup_closes: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Run inverse volatility risk parity using trailing data."""
     def weights(
@@ -95,4 +96,5 @@ def run_risk_parity(
         transaction_cost_rate=transaction_cost_rate,
         slippage_rate=slippage_rate,
         benchmark_symbol=benchmark_symbol,
+        warmup_closes=warmup_closes,
     )

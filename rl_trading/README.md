@@ -4,6 +4,80 @@ This project asks a simple question: can reinforcement learning learn a useful E
 
 It trains PPO, SAC, and TD3, compares them with SPY buy-and-hold, equal weight, momentum, mean variance, and risk parity, and keeps the final 2025–Aug 2026 test frozen until model selection is finished.
 
+## Compare PPO rewards on validation data
+
+From the repository root, install the dependencies and run the synthetic
+acceptance check in Python 3.12:
+
+```bash
+python3.12 -m venv rl_trading/.venv
+source rl_trading/.venv/bin/activate
+python -m pip install -r rl_trading/requirements.txt
+python -m pytest rl_trading/tests/test_ppo_validation.py -q
+```
+
+The test runs actual PPO on synthetic data, repeats the run with the same seed,
+and checks that opening either final-stage dataset would fail the test.
+
+For a historical development run, set the Alpaca and FRED keys using
+`rl_trading/.env.example` and prepare a fresh dataset directory:
+
+```bash
+python rl_trading/scripts/prepare_ppo_validation_data.py \
+  --output-dir rl_trading/data/processed/ppo-development
+python rl_trading/scripts/run_ppo_validation.py \
+  --run-id ppo-dev-001 --profile laptop \
+  --dataset-dir rl_trading/data/processed/ppo-development
+```
+
+Preparation also pins the Alpaca trading calendar and per-split SHA-256, session
+count, and date bounds required by the frozen refit checker. Previously prepared
+directories lacking these records must be regenerated under a **new** directory
+name; preparation never overwrites old research data.
+
+Preparation ends at the validation cutoff, December 31, 2024. The launcher
+reads only `development_train.csv` and `development_validation.csv`, and exits
+after validation. Reuse the same prepared directory to repeat the study.
+The four runs per seed differ only in their reward penalties
+(`0` or `0.001` for each of turnover and drawdown). The laptop profile
+uses seeds `7`, `42`, and `100`. Use `--profile smoke` for a short wiring
+check with one seed. Smoke results do not provide research evidence.
+
+Under `rl_trading/results/ppo_validation/<run-id>/`, `manifest.json` records
+the input hashes, settings, software versions, and run status.
+`validation_summary.csv` reports the selected checkpoint's net return, Sharpe,
+maximum drawdown, and turnover for each condition and seed. Each pair also
+has a validation curve, daily history, and PPO checkpoint. The trainer selects
+checkpoints by validation Sharpe and records the requested and actual
+training budgets. PPO finishes its current rollout, so the actual step count
+can exceed the requested budget. Use a fresh run ID to preserve earlier results.
+
+## Run the frozen SIP study
+
+From the repository root, with the Python environment and the completed
+`ppo-dev-sip-001` validation run available:
+
+```bash
+python rl_trading/scripts/run_ppo_final.py refit --run-id ppo-final-sip-001 \
+  --validation-run rl_trading/results/ppo_validation/ppo-dev-sip-001
+python rl_trading/scripts/run_ppo_final.py evaluate --run-id ppo-final-sip-001
+```
+
+**Important:** the frozen `refit` currently accepts only one pre-approved SIP
+validation snapshot, pinned to exact source-file SHA-256 hashes, a Git revision,
+and the `ppo-dev-sip-001` run ID inside `ppo_refit.py`. Correctly generated
+development files are *not automatically approved*. Verify that the approved
+snapshot and matching validation run are available; do not alter the hard-coded
+hashes to silence an integrity failure. A new study requires an explicit,
+reviewed freeze/acceptance step, not simply a new run ID.
+
+`refit` fits 12 PPO checkpoints using the saved SIP and FRED snapshot through
+December 2024. The latter command verifies `freeze_manifest.json`, then acquires
+the January 2025–August 2026 holdout with the existing local provider credentials.
+It stores the scoring inputs, daily histories, metrics, and verdict under
+`rl_trading/results/ppo_final/<run-id>/final_evaluation/`. Use `evaluate --resume`
+only to recover an incomplete scoring attempt after its holdout inputs were pinned.
+
 ## Run it
 
 From the repository root:

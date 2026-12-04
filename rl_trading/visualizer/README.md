@@ -128,3 +128,26 @@ Do not put GitHub client secrets, MongoDB credentials, access tokens, or session
 secrets in Vue source. The separate optional GitHub CLI publisher uses the
 GitHub CLI credential and may have broader grants; use the browser sign-in
 modal for the narrowly scoped GitHub App flow.
+
+
+### Cloudflare Workers Builds (Vue assets and branch previews)
+
+In **Cloudflare > Workers & Pages > your Worker > Settings > Build**, select the
+repository root as the Root directory, and configure:
+
+- **Build command:** `npm run build`
+- **Deploy command:** `npx wrangler deploy` (production branch only)
+- **Preview command:** `npx wrangler preview` (non-production branches)
+
+The root `npm run build` installs the separate Vue frontend dependencies and
+compiles `rl_trading/visualizer/frontend/dist` before Wrangler uploads static
+assets. Merely running `bun install` in the repository root does *not* install
+those frontend packages or create `dist`. Workers Builds ignores the optional
+`wrangler.jsonc.build` custom-build setting, so the Cloudflare dashboard Build
+command must be configured explicitly. The Wrangler configuration includes
+`previews: {}` for branch previews. For local deployment, `npm run deploy`
+builds the Vue assets first. For local preview, use `npm run preview`.
+
+A preview deployment is **not** a production deployment. Preview secrets and
+bindings are configured separately in Cloudflare; provision only the least-
+privileged read credentials that the preview actually needs.

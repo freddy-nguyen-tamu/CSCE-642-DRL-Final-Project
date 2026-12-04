@@ -63,8 +63,9 @@ def fetch_macro_data(
     output_dir: Path,
     *,
     release_lag_business_days: int = 1,
+    realtime_start_date: str | None = None,
 ) -> pd.DataFrame:
-    """Fetch point-in-time FRED initial releases without exceeding vintage limits."""
+    """Fetch initial releases, optionally limiting when an observation was first published."""
     api_key = os.environ.get("FRED_API_KEY")
     if not api_key:
         raise RuntimeError("FRED_API_KEY is required")
@@ -76,7 +77,7 @@ def fetch_macro_data(
         raise ValueError("release lag must be nonnegative")
 
     realtime_windows = _build_realtime_windows(
-        start_date,
+        realtime_start_date or start_date,
         end_date,
     )
 
