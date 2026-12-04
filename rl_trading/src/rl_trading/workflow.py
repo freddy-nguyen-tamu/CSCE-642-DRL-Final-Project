@@ -261,7 +261,6 @@ def run_workflow(
     feed: str | None,
     run_tests: bool,
     visualizer: bool,
-    warm_start_from: str | None = None,
 ) -> dict[str, Any]:
     _load_project_environment()
     run_id = _ensure_new_run_id(run_id)
@@ -316,23 +315,15 @@ def run_workflow(
         _progress(f"Preflight report saved to {preflight_path}.")
 
         _progress(
-            f"Starting {profile!r} development training. "
+            "Starting PPO, SAC, and TD3 development training. "
             "Progress lines below are also written to the replay log."
         )
         verdict = run_full_experiment(
             run_id,
             profile_name=profile,
-            warm_start_run_id=warm_start_from,
         )
+        _progress("Training and frozen-test evaluation finished.")
         run_dir = RESULTS_DIR / "experiments" / run_id
-        development_only = (
-            json.loads((run_dir / "run_manifest.json").read_text(encoding="utf_8"))
-            .get("status") == "development_complete"
-        )
-        if development_only:
-            _progress("Development-only training completed; frozen test was never opened.")
-        else:
-            _progress("Training and frozen-test evaluation finished.")
         final_sanity = sanity_check_run(run_dir)
         final_path = _write_report(
             f"{run_id}_final.json",
@@ -345,10 +336,7 @@ def run_workflow(
             "preflight_report": str(preflight_path),
             "final_sanity_report": str(final_path),
             "visualizer": visualizer_status,
-            "dashboard": (
-                str(run_dir / "dashboard" / "index.html")
-                if not development_only else None
-            ),
+            "dashboard": str(run_dir / "dashboard" / "index.html"),
             "replay": str(run_dir / "replay" / "events.jsonl"),
             "verdict": verdict,
         }
@@ -371,11 +359,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--profile",
         default="laptop",
-        choices=["quick", "laptop", "research"],
-    )
-    parser.add_argument(
-        "--warm-start-from", default=None,
-        help="Initialize development from prior run's matching best development checkpoints",
+        choices=["laptop", "research"],
     )
     parser.add_argument("--feed", choices=["iex", "sip"], default=None)
     parser.add_argument("--reuse-data", action="store_true")
@@ -394,7 +378,6 @@ def main(argv: list[str] | None = None) -> int:
             feed=args.feed,
             run_tests=not args.skip_tests,
             visualizer=not args.no_visualizer,
-            warm_start_from=args.warm_start_from,
         )
     except FileExistsError as exc:
         _progress(f"Cannot start run: {exc}")

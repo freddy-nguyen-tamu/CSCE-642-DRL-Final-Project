@@ -18,7 +18,6 @@ from rl_trading.dashboard.app import render_experiment_dashboard
 from rl_trading.environments.portfolio_env import PortfolioEnv
 from rl_trading.evaluation.backtest import run_agent_backtest
 from rl_trading.evaluation.metrics import calculate_metrics
-from rl_trading.evaluation.robust_validation import split_validation_windows
 from rl_trading.evaluation.plots import (
     plot_drawdowns,
     plot_equity_curves,
@@ -33,7 +32,6 @@ from rl_trading.experiment.artifacts import (
     validate_run_id,
     write_json,
 )
-from rl_trading.experiment.strategy_contract import strategy_provenance
 from rl_trading.experiment.profiles import (
     resolve_agent_profile,
     resolve_experiment_profile,
@@ -133,24 +131,15 @@ def run_full_experiment(
     run_id: str,
     *,
     profile_name: str | None = None,
-    warm_start_run_id: str | None = None,
 ) -> dict[str, dict[str, object]]:
     """Run training, freeze selection, refit, then open the test exactly once."""
     run_id = validate_run_id(run_id)
-    if warm_start_run_id is not None:
-        warm_start_run_id = validate_run_id(warm_start_run_id)
-        if warm_start_run_id == run_id:
-            raise ValueError("Warm-start source must differ from new run ID")
     raw_experiment_config = load_yaml(CONFIG_DIR / "experiment.yaml")
     experiment_config = resolve_experiment_profile(
         raw_experiment_config,
         profile_name,
     )
     environment_config = load_yaml(CONFIG_DIR / "environment.yaml")
-    training_environment_config = dict(environment_config)
-    training_environment_config["training_episode_bars"] = int(
-        experiment_config.get("training_episode_bars", 0)
-    )
     runtime_info = configure_training_runtime(experiment_config)
 
     run_dir = RESULTS_DIR / "experiments" / run_id
@@ -158,32 +147,9 @@ def run_full_experiment(
         raise FileExistsError(
             f"Experiment run already exists and will not be overwritten: {run_dir}"
         )
-    model_root = MODELS_DIR / "best" / run_id
-    parent_checkpoints: dict[tuple[str, int], Path] = {}
-    if warm_start_run_id is not None:
-        parent_dir = RESULTS_DIR / "experiments" / warm_start_run_id
-        parent_manifest_path = parent_dir / "run_manifest.json"
-        if not parent_manifest_path.is_file():
-            raise FileNotFoundError(
-                f"Warm-start run manifest does not exist: {parent_manifest_path}"
-            )
-        import json
-        parent_manifest = json.loads(parent_manifest_path.read_text(encoding="utf_8"))
-        if parent_manifest.get("status") not in {"development_complete", "complete", "interrupted"}:
-            raise ValueError("Warm-start parent must have saved development checkpoints")
-        for source_algorithm in experiment_config["agents"]:
-            for source_seed in experiment_config["seeds"]:
-                checkpoint = (
-                    parent_dir / "development" / source_algorithm /
-                    f"seed_{source_seed}" / "best_model.zip"
-                )
-                if not checkpoint.is_file() or checkpoint.is_symlink():
-                    raise FileNotFoundError(
-                        f"Missing compatible development checkpoint: {checkpoint}"
-                    )
-                parent_checkpoints[(source_algorithm, int(source_seed))] = checkpoint
-
     run_dir.mkdir(parents=True, exist_ok=True)
+    model_root = MODELS_DIR / "best" / run_id
+
     snapshot_configs(
         CONFIG_DIR,
         run_dir / "configs",
@@ -197,11 +163,6 @@ def run_full_experiment(
         ],
     )
 
-    # Record the exact installed strategy source hashes in every experiment.
-    # Archived runs can now reveal if the intended patch was not applied.
-    provenance = strategy_provenance(environment_config)
-    write_json(run_dir / "strategy_provenance.json", provenance)
-
     recorder = TrainingEventRecorder(run_dir, run_id)
     manifest: dict[str, Any] = {
         "run_id": run_id,
@@ -212,8 +173,6 @@ def run_full_experiment(
         "test_data_loaded": False,
         "replay_path": str(recorder.event_path),
         "runtime": runtime_info,
-        "warm_start_run_id": warm_start_run_id,
-        "strategy_provenance": provenance,
     }
     write_json(run_dir / "run_manifest.json", manifest)
     recorder.record(
@@ -223,48 +182,13 @@ def run_full_experiment(
         agents=experiment_config["agents"],
         seeds=experiment_config["seeds"],
         max_training_timesteps=experiment_config["max_training_timesteps"],
-        warm_start_run_id=warm_start_run_id,
         runtime=runtime_info,
     )
 
     try:
         development_train = _read_dataset("development_train")
         development_validation = _read_dataset("development_validation")
-        # The frozen final-test set is NOT loaded in development-only runs.
-        final_pretest = None
-        if not experiment_config.get("development_only", False):
-            final_pretest = _read_dataset("final_pretest")
-
-        validation_windows = split_validation_windows(
-            development_validation,
-            months=int(experiment_config.get("validation_window_months", 12)),
-            min_bars=int(experiment_config.get("validation_min_bars_per_window", 60)),
-        )
-        # Compute comparable SPY buy/hold once per window, including costs.
-        validation_factories = []
-        window_manifest = []
-        for label, frame in validation_windows:
-            benchmark_history = run_buy_and_hold(
-                frame,
-                initial_cash=float(environment_config["initial_cash"]),
-                transaction_cost_rate=float(environment_config["transaction_cost_rate"]),
-                slippage_rate=float(environment_config["slippage_rate"]),
-                benchmark_symbol=str(environment_config["benchmark_symbol"]),
-            )
-            benchmark_return = float(calculate_metrics(benchmark_history)["total_return"])
-            validation_factories.append((
-                label,
-                lambda selected=frame: _build_environment(selected, environment_config),
-                benchmark_return,
-            ))
-            window_manifest.append({
-                "window": label,
-                "start": str(pd.Timestamp(frame["timestamp"].min()).date()),
-                "end": str(pd.Timestamp(frame["timestamp"].max()).date()),
-                "spy_total_return": benchmark_return,
-            })
-        write_json(run_dir / "development" / "validation_windows.json", window_manifest)
-        recorder.record("validation_windows_defined", phase="development", windows=window_manifest)
+        final_pretest = _read_dataset("final_pretest")
 
         development_rows: list[dict[str, Any]] = []
         validation_curves: dict[str, pd.DataFrame] = {}
@@ -284,24 +208,13 @@ def run_full_experiment(
                     max_timesteps=int(experiment_config["max_training_timesteps"]),
                 )
                 agent = create_agent(algorithm, algorithm_config)
-                training_env = _build_environment(
-                    development_train, training_environment_config
-                )
-                if warm_start_run_id is not None:
-                    checkpoint_path = parent_checkpoints[(algorithm, int(seed))]
-                    # SB3 validates observation/action spaces on loading. Never
-                    # silently adapt an old policy to incompatible new features.
-                    agent.load(checkpoint_path, environment=training_env)
-                    recorder.record(
-                        "warm_start_loaded", phase="development",
-                        algorithm=algorithm, seed=int(seed),
-                        source_run_id=warm_start_run_id,
-                        checkpoint=str(checkpoint_path),
-                    )
                 metadata = train_with_validation(
                     agent,
-                    training_env,
-                    validation_factories,
+                    _build_environment(development_train, environment_config),
+                    lambda frame=development_validation: _build_environment(
+                        frame,
+                        environment_config,
+                    ),
                     int(seed),
                     max_timesteps=int(experiment_config["max_training_timesteps"]),
                     eval_freq=int(experiment_config["validation_eval_freq"]),
@@ -309,12 +222,6 @@ def run_full_experiment(
                     patience_evals=int(experiment_config["validation_patience_evals"]),
                     min_improvement=float(
                         experiment_config["validation_min_sharpe_improvement"]
-                    ),
-                    stop_on_plateau=bool(
-                        experiment_config.get("validation_early_stop", False)
-                    ),
-                    excess_return_weight=float(
-                        experiment_config.get("validation_excess_return_weight", 0.75)
                     ),
                     output_dir=output_dir,
                     recorder=recorder,
@@ -372,25 +279,7 @@ def run_full_experiment(
             "frozen": True,
             "test_data_used_for_selection": False,
             "profile": experiment_config["profile_name"],
-            "selection_metric": "robust_validation_score",
-            "validation_excess_return_weight": float(
-                experiment_config.get("validation_excess_return_weight", 0.75)
-            ),
-            "development_spy_outperformance": {
-                str(alg): {
-                    "mean_excess_return": float(group["best_mean_excess_return_vs_spy"].mean()),
-                    "beat_spy_window_fraction": float(group["best_beat_spy_window_fraction"].mean()),
-                    "all_seeds_positive_excess": bool(
-                        (group["best_mean_excess_return_vs_spy"] > 0).all()
-                    ),
-                }
-                for alg, group in development_frame.groupby("algorithm", sort=True)
-                if "best_mean_excess_return_vs_spy" in group
-                and group["best_mean_excess_return_vs_spy"].notna().all()
-            },
-            "validation_windows": window_manifest,
-            "development_only": bool(experiment_config.get("development_only", False)),
-            "warm_start_run_id": warm_start_run_id,
+            "selection_metric": "validation_sharpe_ratio",
             "selection_rule": "median best validation timestep across configured seeds",
             "development_train_end": experiment_config["train_end"],
             "validation_start": experiment_config["validation_start"],
@@ -415,24 +304,6 @@ def run_full_experiment(
         )
         write_json(run_dir / "run_manifest.json", manifest)
 
-        if experiment_config.get("development_only", False):
-            # Never access the frozen test during iterative research. This
-            # completed development replay remains inspectable and publishable.
-            recorder.record(
-                "development_only_complete",
-                phase="development",
-                selection_plan=selection_plan,
-            )
-            recorder.finalize(replay_complete=True)
-            manifest.update({
-                "status": "development_complete",
-                "test_data_loaded": False,
-                "replay_complete": True,
-                "completed_at_utc": datetime.now(timezone.utc).isoformat(),
-            })
-            write_json(run_dir / "run_manifest.json", manifest)
-            return {}
-
         # Protocol boundary: the frozen test is intentionally opened only after
         # selection_plan.json exists and no further tuning decisions are allowed.
         final_test = _read_dataset("final_test")
@@ -450,8 +321,6 @@ def run_full_experiment(
         )
         write_json(run_dir / "run_manifest.json", manifest)
 
-        if final_pretest is None:
-            raise RuntimeError("Final pretest data unavailable in final-test run")
         final_dir = run_dir / "final"
         histories_dir = final_dir / "histories"
         histories_dir.mkdir(parents=True, exist_ok=True)
@@ -477,9 +346,6 @@ def run_full_experiment(
                     selected_timesteps=selected_timesteps,
                 )
                 agent = create_agent(algorithm, algorithm_config)
-                refit_env = _build_environment(final_pretest, training_environment_config)
-                if warm_start_run_id is not None:
-                    agent.load(parent_checkpoints[(algorithm, int(seed))], environment=refit_env)
                 telemetry_callback = TrainingTelemetryCallback(
                     recorder,
                     phase="final_refit",
@@ -489,7 +355,7 @@ def run_full_experiment(
                 )
                 train_agent(
                     agent,
-                    refit_env,
+                    _build_environment(final_pretest, environment_config),
                     int(seed),
                     total_timesteps=selected_timesteps,
                     callback=telemetry_callback,

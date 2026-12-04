@@ -70,14 +70,10 @@ def plot_validation_curves(
     curves: dict[str, pd.DataFrame],
     path: Path,
 ) -> Path:
-    """Plot the checkpoint-selection metric used by the current experiment."""
+    """Plot validation Sharpe versus training timesteps for every seed."""
     figure, axis = plt.subplots(
         figsize=(11, 6)
     )
-    use_robust_score = bool(curves) and all(
-        "validation_score" in curve.columns for curve in curves.values()
-    )
-    value_column = "validation_score" if use_robust_score else "sharpe_ratio"
     for name, curve in curves.items():
         if curve.empty:
             continue
@@ -87,16 +83,13 @@ def plot_validation_curves(
                 errors="coerce",
             ),
             pd.to_numeric(
-                curve[value_column],
+                curve["sharpe_ratio"],
                 errors="coerce",
             ),
             label=name,
         )
-    axis.set_title(
-        "Development validation robustness score"
-        if use_robust_score else "Development validation Sharpe"
-    )
+    axis.set_title("Development validation Sharpe")
     axis.set_xlabel("Training timesteps")
-    axis.set_ylabel("Robust multi-window score" if use_robust_score else "Validation Sharpe")
+    axis.set_ylabel("Validation Sharpe")
     axis.legend()
     return _save_figure(figure, path)

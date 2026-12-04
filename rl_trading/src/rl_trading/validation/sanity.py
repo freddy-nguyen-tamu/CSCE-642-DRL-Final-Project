@@ -219,25 +219,6 @@ def sanity_check_run(run_dir: Path) -> dict[str, Any]:
     replay_path = run_dir / "replay" / "replay_manifest.json"
     final_dir = run_dir / "final"
 
-    manifest = json.loads(manifest_path.read_text(encoding="utf_8"))
-    if manifest.get("status") == "development_complete":
-        for path in [selection_path, replay_path, run_dir / "development" / "development_summary.csv"]:
-            _assert(path.exists(), f"Missing development artifact: {path}")
-        selection = json.loads(selection_path.read_text(encoding="utf_8"))
-        replay = json.loads(replay_path.read_text(encoding="utf_8"))
-        _assert(selection.get("test_data_used_for_selection") is False, "Test was used to select")
-        _assert(manifest.get("test_data_loaded") is False, "Frozen test was opened")
-        _assert(selection.get("frozen") is True, "Selection was not frozen")
-        _assert(manifest.get("selection_frozen") is True, "Selection was not frozen")
-        _assert(replay.get("replay_complete") is True, "Replay was not finalized")
-        _assert(int(replay.get("event_count", 0)) > 0, "No development events")
-        return {
-            "status": "pass", "run_id": manifest.get("run_id"),
-            "profile": manifest.get("profile"), "claim": "DEVELOPMENT ONLY — NOT TESTED",
-            "replay_event_count": int(replay["event_count"]),
-            "replay_sha256": replay.get("sha256"),
-        }
-
     for path in [
         manifest_path,
         selection_path,

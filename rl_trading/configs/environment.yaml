@@ -1,50 +1,14 @@
-
 initial_cash: 100000
 allow_short: false
 allow_leverage: false
-# Allow the actor to hold a meaningful market core while capping single-ETF risk.
-max_weight: 0.50
-# Legacy v4 core remains available but is disabled when residual allocation is enabled.
-benchmark_core_fraction: 0.0
-# v13 rollback: restore v9's selective residual sleeve; v12's wider active
-# gate and added feature state did not improve validation excess returns.
-benchmark_residual_enabled: true
-benchmark_active_max_fraction: 0.45
-benchmark_active_advantage_threshold: 1.5
-benchmark_active_gate_sharpness: 4.0
-# SPY is a diversified index, so its cap differs from the per-ETF 50% cap.
-# Separate cash control avoids the ~9% neutral cash imposed by 11-way softmax.
-# A neutral cash signal now holds ~0.33% before the SPY concentration cap;
-# positive actor output can still raise cash sharply to defend the portfolio.
-benchmark_residual_cash_scale: 8.0
-benchmark_residual_cash_bias: -5.7
-# v13: causal risk-responsive logit shift activates only above elevated
-# already-observed 20-day market volatility. No forecast/future bars consulted.
-cash_risk_enabled: true
-cash_risk_vol_threshold: 0.025
-cash_risk_vol_sensitivity: 120.0
-cash_risk_max_logit_bump: 3.0
-# SPY is a diversified market fund; permit close benchmark tracking.
-benchmark_max_weight: 0.995
-# Penalize portfolio daily return falling behind the contemporaneous market.
-benchmark_shortfall_penalty: 0.20
-# Keep the v9 reward: v11's extra alpha bonus was not convincing.
-benchmark_outperformance_bonus: 0.0
-benchmark_outperformance_cap: 0.01
-min_trade_weight: 0.03
+max_weight: 1.0
 transaction_cost_rate: 0.001
 slippage_rate: 0.0005
-rebalance_frequency: weekly  # every five trading bars; daily decisions still observed
+rebalance_frequency: daily
 reward_type: log_return
-turnover_penalty: 0.002
+turnover_penalty: 0.001
 drawdown_penalty: 0.001
-# Penalize a newly worsening drawdown, not an old drawdown every day.
-drawdown_penalty_mode: increase
-# Risk aversion is applied only to negative daily log returns.
-downside_penalty: 0.05
-# Market volatility and realized portfolio downside risk (both causal).
-include_risk_state: true
-action_softmax_temperature: 0.6
+action_softmax_temperature: 0.25
 benchmark_symbol: SPY
 feature_columns:
   - return_1d
