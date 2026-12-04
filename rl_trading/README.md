@@ -118,6 +118,12 @@ The UI is Vue + Chart.js with a Spring Boot REST/SSE backend. The laptop profile
 
 ## Tests
 
+Run the complete automated test suite from the repository root:
+
+```bash
+python rl_trading/run_all_tests.py
+```
+
 `run_rl.py` runs the Python correctness gate before a real experiment. The suite includes deterministic data/environment tests and tiny real Stable Baselines3 PPO/SAC/TD3 smoke runs.
 
 Passing tests means the pipeline works. It does not mean the strategy is profitable; the frozen historical evaluation decides that.
